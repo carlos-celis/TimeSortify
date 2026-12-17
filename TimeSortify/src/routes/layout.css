@@ -1,4 +1,95 @@
 @import 'tailwindcss';
 @plugin '@tailwindcss/typography';
-@import url('https://fonts.googleapis.com/css2?family=Signika:wght@300;400;600;700&display=swap');
 
+@font-face {
+	font-family: 'Space Grotesk';
+	font-style: normal;
+	font-weight: 400 700;
+	font-display: swap;
+	src: url('../lib/assets/space-grotesk.woff2') format('woff2');
+}
+
+:root {
+	--discoteca-background: #f3f4fc;
+	--discoteca-paper: #fff;
+	--discoteca-ink: #211b39;
+	--discoteca-muted: #57516c;
+	--discoteca-line: #d9d3ea;
+	--discoteca-accent: #5037bd;
+	--discoteca-accent-hover: #3f299d;
+	--discoteca-selection: #e5ddff;
+	--discoteca-error: #a52a46;
+
+	background: var(--discoteca-background);
+	color: var(--discoteca-ink);
+	font-family: 'Space Grotesk', system-ui, sans-serif;
+	font-synthesis: none;
+}
+
+:where(a, button, input, summary):focus-visible {
+	outline: 3px solid var(--discoteca-focus, var(--discoteca-accent));
+	outline-offset: 3px;
+}
+
+:where(input[type='checkbox'], input[type='radio']) {
+	accent-color: var(--discoteca-accent);
+}
+
+:where(button:enabled, label:has(input:enabled), summary) {
+	cursor: pointer;
+}
+
+button:disabled {
+	cursor: not-allowed;
+}
+
+.discoteca-brand {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.55rem;
+	font-size: 1.18rem;
+	font-weight: 700;
+	letter-spacing: -0.035em;
+	white-space: nowrap;
+}
+
+.discoteca-brand::before {
+	content: '';
+	width: 1.18rem;
+	height: 1.18rem;
+	flex: none;
+	border: 2px solid currentColor;
+	border-radius: 50%;
+	background: radial-gradient(circle, transparent 0 24%, currentColor 25% 32%, transparent 34%);
+}
+
+.discoteca-action {
+	min-height: 2.75rem;
+	padding: 0.65rem 0.85rem;
+	border: 1px solid var(--discoteca-accent);
+	background: var(--discoteca-accent);
+	color: var(--discoteca-paper);
+	font-size: 0.99rem;
+	font-weight: 700;
+	line-height: 1.17;
+}
+
+.discoteca-action:hover:enabled {
+	background: var(--discoteca-accent-hover);
+}
+
+.discoteca-action:disabled {
+	border-color: var(--discoteca-line);
+	background: var(--discoteca-line);
+	color: var(--discoteca-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		transition-duration: 0.01ms !important;
+		scroll-behavior: auto !important;
+	}
+}
