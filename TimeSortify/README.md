@@ -1,38 +1,28 @@
-# sv
+# TimeSortify
 
-Everything you need to build a Svelte project, powered by [`sv`](https://github.com/sveltejs/cli).
+TimeSortify lee las playlists propias de Spotify, reúne sus canciones sin repetir IDs y las envía a **Canciones que te gustan** según la fecha de incorporación elegida. El modo estricto envía una canción a la vez. Spotify puede decidir el orden en que esas canciones aparecen en la biblioteca.
 
-## Creating a project
+## Desarrollo local
 
-If you're seeing this, you've probably already done this step. Congrats!
-
-```sh
-# create a new project in the current directory
-npx sv create
-
-# create a new project in my-app
-npx sv create my-app
-```
-
-## Developing
-
-Once you've created a project and installed dependencies with `npm install` (or `pnpm install` or `yarn`), start a development server:
+Usa Node.js 22.18 o posterior. Instala las dependencias y abre [TimeSortify en loopback](http://127.0.0.1:5173/).
 
 ```sh
+npm ci
 npm run dev
-
-# or start the server and open the app in a new browser tab
-npm run dev -- --open
 ```
 
-## Building
+El Client ID de Spotify que usa la aplicación es público. La aplicación registrada en Spotify debe permitir `http://127.0.0.1:5173/callback` para la URL local. Spotify permite variar el puerto de las URI de loopback con PKCE. Para un despliegue HTTPS, registra el origen exacto con el sufijo `/callback`. Usa `127.0.0.1` para desarrollo local, ya que Spotify exige la dirección IP de loopback. Los permisos y requisitos de cuenta dependen del modo de acceso de la aplicación registrada. [Reglas de redirección y acceso de Spotify](https://developer.spotify.com/personal/documentation/web-api/concepts/redirect_uri).
 
-To create a production version of your app:
+La sesión se conserva en la pestaña actual y se renueva mientras el permiso sigue vigente. Es necesario volver a conectar tras cerrar la pestaña o después de que Spotify revoque la sesión. Si un envío queda incompleto, **Reintentar pendientes** envía solo las canciones que Spotify todavía no confirmó en ese intento.
+
+## Validación
 
 ```sh
+npm test
+npm run lint
+npm run check
 npm run build
+npm audit
 ```
 
-You can preview the production build with `npm run preview`.
-
-> To deploy your app, you may need to install an [adapter](https://svelte.dev/docs/kit/adapters) for your target environment.
+Las pruebas automatizadas usan el ejecutor de Node.js y respuestas simuladas de Spotify. El informe técnico está en [docs/AUDIT_REPORT.md](../docs/AUDIT_REPORT.md).

@@ -1,305 +1,198 @@
 <script lang="ts">
-    import {CLIENT_ID, REDIRECT_URI, SCOPES, generateCodeVerifier, generateCodeChallenge, getAllUserPlaylist, getAllPlaylistTracks, addTracksToLiked} from '$lib/auth/spotify';
-    import {onMount} from 'svelte';
-    import {setAccessToken, getUserProfile} from '$lib/auth/spotify';
-    import PlaylistCard from '$lib/components/PlaylistCard.svelte';
-    import nightCover from '$lib/assets/discoteca-night.jpg';
-    import tapeCover from '$lib/assets/discoteca-tape.jpg';
+	import { onMount } from 'svelte';
+	import {
+		clearLegacySpotifyStorage,
+		createSpotifyAuthorizationUrl,
+		hasSpotifySession,
+		isSessionExpired,
+		spotifyErrorMessage
+	} from '$lib/auth/spotify';
+	import PlaylistCard from '$lib/components/PlaylistCard.svelte';
+	import nightCover from '$lib/assets/discoteca-night.jpg';
+	import tapeCover from '$lib/assets/discoteca-tape.jpg';
+	import {
+		addTracksToLiked,
+		getAllPlaylistTracks,
+		getAllUserPlaylists,
+		getUserProfile,
+		type PlaylistEntry,
+		type SpotifyPlaylist,
+		type SpotifyProfile
+	} from '$lib/spotify-api';
+	import {
+		prepareTransfer,
+		sendPreparedTracks,
+		type DuplicateStrategy,
+		type Order
+	} from '$lib/transfer';
 
-    let isProcessing = false;
-    let progress = 0;
-    let progressText = '';
-    let transferResult: {
-        tracks: {
-            trackId: string;
-            addedAt: string | null;
-            track: { name: string; artists?: { name: string }[] };
-        }[];
-        duplicates: number;
-    } | null = null;
-    let transferError = false;
-    let restoringSession = true;
-    let playlistStatus: 'loading' | 'ready' | 'error' = 'loading';
-    let drawer: HTMLDialogElement;
+	type Transfer = ReturnType<typeof prepareTransfer> & {
+		strict: boolean;
+		confirmed: number;
+		pending: ReturnType<typeof prepareTransfer>['tracks'];
+	};
 
-    const dateFormat: Intl.DateTimeFormatOptions = {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-        timeZone: 'UTC'
-    };
-    let forceStrictOrder = false;
-    let skippedLocalTracks: {
-        name: string;
-        artist: string;
-    }[] = [];
+	let isProcessing = false;
+	let progress = 0;
+	let progressText = '';
+	let etaSeconds = 0;
+	let transferResult: Transfer | null = null;
+	let transferError = '';
+	let restoringSession = true;
+	let retrySession = false;
+	let loginPending = false;
+	let connectionError = '';
+	let playlistStatus: 'loading' | 'ready' | 'error' = 'loading';
+	let playlistError = '';
+	let needsLogin = false;
+	let drawer: HTMLDialogElement;
 
-    let etaSeconds = 0;
-    let avgStepTime = 500; // avg batch ms
+	const dateFormat = new Intl.DateTimeFormat('es-MX', {
+		day: 'numeric',
+		month: 'short',
+		year: 'numeric',
+		timeZone: 'UTC'
+	});
+	let forceStrictOrder = false;
+	let profile: SpotifyProfile | null = null;
+	let userPlaylists: SpotifyPlaylist[] = [];
+	let selectedPlaylists = new Set<string>();
+	let orderBy: Order = 'asc';
+	let duplicateStrategy: DuplicateStrategy = 'recent';
 
+	$: selectedSources = userPlaylists.filter((playlist) => selectedPlaylists.has(playlist.id));
+	$: sourceTrackCount =
+		selectedSources.length && selectedSources.every((playlist) => playlist.trackCount !== undefined)
+			? selectedSources.reduce((total, playlist) => total + (playlist.trackCount ?? 0), 0)
+			: null;
 
+	function togglePlaylist(id: string) {
+		if (isProcessing) return;
+		const next = new Set(selectedPlaylists);
+		if (next.has(id)) next.delete(id);
+		else next.add(id);
+		selectedPlaylists = next;
+	}
 
-    let profile: any = null;
-    let userPlaylists: any[] = [];
-    let selectedPlaylists = new Set<string>();
-    let orderBy: 'asc' | 'desc' = 'asc';
-    let duplicateStrategy: 'recent' | 'oldest' = 'recent';
+	async function loadPlaylists() {
+		if (!profile) return;
+		playlistStatus = 'loading';
+		playlistError = '';
+		try {
+			const playlists = await getAllUserPlaylists();
+			const seen = new Set<string>();
+			userPlaylists = playlists.filter(({ id, ownerId }) => {
+				if (ownerId !== profile?.id || seen.has(id)) return false;
+				seen.add(id);
+				return true;
+			});
+			playlistStatus = 'ready';
+		} catch (error) {
+			needsLogin = isSessionExpired(error);
+			playlistError = spotifyErrorMessage(error, 'No se pudieron cargar tus playlists.');
+			playlistStatus = 'error';
+		}
+	}
 
-    $: selectedSources = userPlaylists.filter((playlist) => selectedPlaylists.has(playlist.id));
-    $: sourceTrackCount = selectedSources.length && selectedSources.every((playlist) => Number.isInteger(playlist.tracks?.total))
-        ? selectedSources.reduce((total, playlist) => total + playlist.tracks.total, 0)
-        : null;
+	async function restoreSession() {
+		restoringSession = true;
+		connectionError = '';
+		retrySession = false;
+		try {
+			clearLegacySpotifyStorage();
+			if (!hasSpotifySession()) return;
+			retrySession = true;
+			profile = await getUserProfile();
+			await loadPlaylists();
+		} catch (error) {
+			retrySession = retrySession && !isSessionExpired(error);
+			connectionError = spotifyErrorMessage(error, 'No se pudo comprobar tu sesión de Spotify.');
+		} finally {
+			restoringSession = false;
+		}
+	}
 
-    function togglePlaylist(id: string) {
-        if(selectedPlaylists.has(id)) {
-            selectedPlaylists.delete(id);
-        } else {
-            selectedPlaylists.add(id);
-        }
-        
-        selectedPlaylists = new Set(selectedPlaylists);
-    }
+	onMount(() => {
+		void restoreSession();
+	});
 
+	async function login() {
+		if (loginPending) return;
+		loginPending = true;
+		connectionError = '';
+		try {
+			const authorization = await createSpotifyAuthorizationUrl(window.location.origin);
+			window.location.assign(authorization.href);
+		} catch {
+			connectionError = 'No se pudo iniciar la conexión con Spotify.';
+			loginPending = false;
+		}
+	}
 
-    async function getUserPlaylists() {
-        playlistStatus = 'loading';
-        try{
-            const allPlaylists = await getAllUserPlaylist();
+	async function transfer(retry = false) {
+		if (isProcessing || needsLogin) return;
+		const previous = retry ? transferResult : null;
+		const playlistIds = [...selectedPlaylists];
+		if (retry ? !previous?.pending.length : !playlistIds.length) return;
 
-            userPlaylists = allPlaylists.filter((
-                playlist: any) => playlist.owner.id === profile.id);
-            console.log("User Playlists: ", userPlaylists);
-            playlistStatus = 'ready';
-        } catch (e) {
-            console.error("Error fetching user playlists", e)
-            playlistStatus = 'error';
-        }
-    }
+		isProcessing = true;
+		progress = 0;
+		etaSeconds = 0;
+		progressText = 'Preparando las canciones…';
+		transferError = '';
+		transferResult = previous;
 
-    async function fetchSelectedPlaylistsTracks() {
-        const playlistsIds = Array.from(selectedPlaylists);
-
-        const allTracksPerPlaylist = [];
-
-        for (const id of playlistsIds) {
-            const tracks = await getAllPlaylistTracks(id);
-
-            allTracksPerPlaylist.push({playlistId: id, tracks});
-        }
-        return allTracksPerPlaylist;
-    }
-
-
-    function falltenTracks(playlistData: any[]) {
-	return playlistData.flatMap(p =>
-		p.tracks.flatMap((item: any) => {
-			const track = item.track;
-
-			if (!track || track.is_local || !track.id) {
-				if (track) {
-					skippedLocalTracks.push({
-						name: track.name,
-						artist: track.artists?.map((a: any) => a.name).join(', ') || 'Unknown'
-					});
+		try {
+			let run = previous;
+			if (!run) {
+				const entries: PlaylistEntry[] = [];
+				for (const id of playlistIds) {
+					for (const entry of await getAllPlaylistTracks(id)) entries.push(entry);
 				}
-				return [];
+				const plan = prepareTransfer(entries, orderBy, duplicateStrategy);
+				run = { ...plan, strict: forceStrictOrder, confirmed: 0, pending: plan.tracks };
 			}
 
-			return [{
-				trackId: track.id,
-				addedAt: item.added_at,
-				track
-			}];
-		})
-	);
-}
+			progressText = run.strict
+				? 'Enviando las canciones una a una…'
+				: 'Enviando a Canciones que te gustan…';
+			const result = await sendPreparedTracks(
+				run.pending,
+				run.strict,
+				addTracksToLiked,
+				({ attempted, total, eta }) => {
+					progress = Math.round((attempted / total) * 100);
+					etaSeconds = eta;
+					if (run.strict) progressText = `Procesadas ${attempted} de ${total} canciones…`;
+				}
+			);
+			transferResult = {
+				...run,
+				confirmed: run.confirmed + result.confirmed,
+				pending: result.pending
+			};
+			if (result.interruption) {
+				needsLogin = isSessionExpired(result.interruption);
+				transferError = spotifyErrorMessage(
+					result.interruption,
+					'El envío se interrumpió. Reintenta las canciones pendientes.'
+				);
+			}
+		} catch (error) {
+			needsLogin = isSessionExpired(error);
+			transferError = spotifyErrorMessage(
+				error,
+				'No se pudo completar el envío. Inténtalo de nuevo.'
+			);
+		} finally {
+			isProcessing = false;
+		}
+	}
 
-
-    function sortTracksByDate(tracks: any[], order: 'asc' | 'desc') {
-        return [...tracks].sort((a, b) => {
-            const dateA = new Date(a.addedAt).getTime();
-            const dateB = new Date(b.addedAt).getTime();
-
-            return order === 'asc' ? dateA - dateB : dateB - dateA;
-        });
-    }
-
-    function deduplicateTracks(
-        tracks: any[],
-        strategy: 'keep-first' | 'keep-last'
-    ) {
-        const map = new Map<string, any>();
-
-        for (const item of tracks) {
-            const id = item.trackId;
-
-            if (!map.has(id)) {
-                map.set(id, item);
-            } else if (strategy === 'keep-last') {
-                map.set(id, item);
-            }
-        }
-
-        return Array.from(map.values());
-    }
-
-    function chunkArray<T>(array: T[], size: number): T[][] {
-        const chunks = [];
-        for (let i = 0; i<array.length; i += size) {
-            chunks.push(array.slice(i, i+size));
-        }
-        return chunks;
-    }
-
-    function sleep(ms: number) {
-	    return new Promise(resolve => setTimeout(resolve, ms));
-    }
-
-    
-
-    async function addTracksStrictly(trackIds: string[]) {
-        for (let i = 0; i < trackIds.length; i++) {
-            const stepStart = Date.now();
-            try {
-                await addTracksToLiked([trackIds[i]]);
-            } catch (e) {
-                console.warn(`Skipped track ${trackIds[i]}`, e);
-                continue;
-            }
-                const stepTime = Date.now() - stepStart;
-		        avgStepTime = Math.round((avgStepTime + stepTime) / 2);
-
-		        const remaining = trackIds.length - (i + 1);
-		        etaSeconds = Math.ceil((remaining * avgStepTime) / 1000);
-
-                progress = Math.round(((i + 1) / trackIds.length) * 100);
-                progressText = `Enviando canción ${i + 1} de ${trackIds.length}…`;
-                await sleep(500);
-            }
-    }
-
-
-    async function addTracksFast(trackIds: string[]) {
-        const batches = chunkArray(trackIds, 50);
-
-        for (let i = 0; i < batches.length; i++) {
-            const batchStart = Date.now();
-
-            try {
-                await addTracksToLiked(batches[i]);
-            } catch (e) {
-                console.warn('Batch failed, skipping local tracks', e);
-            }
-
-            const batchTime = Date.now() - batchStart;
-            avgStepTime = Math.round((avgStepTime + batchTime) / 2);
-
-            const remaining = batches.length - (i + 1);
-            etaSeconds = Math.ceil((remaining * avgStepTime) / 1000);
-
-            progress = Math.round(((i + 1) / batches.length) * 100);
-
-            await sleep(300);
-        }
-    }
-
-
-    async function onFinish() {
-        try {
-            isProcessing = true;
-            progress = 0;
-            etaSeconds = 0;
-            progressText = 'Preparando las canciones…';
-            skippedLocalTracks = [];
-            transferResult = null;
-            transferError = false;
-
-
-            const playlistData = await fetchSelectedPlaylistsTracks();
-            const allTracks = falltenTracks(playlistData);
-            skippedLocalTracks = [...skippedLocalTracks];
-            const orderedTracks = sortTracksByDate(allTracks, orderBy);
-            const dedupedTracks = deduplicateTracks(orderedTracks, duplicateStrategy === 'recent' ? 'keep-last' : 'keep-first');
-            console.log(dedupedTracks)
-            const trackIds = dedupedTracks.map(t => t.trackId);
-
-            progressText = forceStrictOrder
-                ? 'Enviando las canciones una a una…'
-                : 'Enviando a Canciones que te gustan…';
-
-            if (forceStrictOrder) {
-                await addTracksStrictly(trackIds);
-            } else {
-                await addTracksFast(trackIds);
-            }
-
-
-
-
-            console.log("Tracks added to Liked Songs:", trackIds.length);
-            transferResult = {
-                tracks: dedupedTracks,
-                duplicates: allTracks.length - dedupedTracks.length
-            };
-        } catch (error) {
-            console.error("Error finishing process", error);
-		    transferError = true;
-        } finally {
-            isProcessing = false;
-        }
-    }
-
-    function formatETA(seconds: number) {
-        if (seconds < 60) return `${seconds}s`;
-        const min = Math.floor(seconds / 60);
-        const sec = seconds % 60;
-        return `${min}m ${sec}s`;
-    }
-
-    
-
-    onMount(async () => {
-        const savedToken = localStorage.getItem("spotify_token");
-
-        if (savedToken) {
-            setAccessToken(savedToken);
-
-            try {
-                profile = await getUserProfile();
-                console.log(profile);
-            } catch (e) {
-                console.error("Invalid or Expired Token", e);
-                localStorage.removeItem("spotify_token");
-            }
-        }
-        restoringSession = false;
-        if (profile) {
-            getUserPlaylists();
-        }
-    });
-
-    
-
-    async function login() {
-        // Spotify OAuth redirect
-
-        const verifier = await generateCodeVerifier();
-        const challenge = await generateCodeChallenge(verifier);
-
-        localStorage.setItem("verifier", verifier);
-
-        const url = new URL("https://accounts.spotify.com/authorize");
-        url.searchParams.set("client_id", CLIENT_ID);
-        url.searchParams.set("response_type", "code");
-        url.searchParams.set("redirect_uri", REDIRECT_URI);
-        url.searchParams.set("scope", SCOPES);
-        url.searchParams.set("code_challenge_method", "S256");
-        url.searchParams.set("code_challenge", challenge);
-
-        window.location.href = url.toString();
-
-    }
-
+	function formatETA(seconds: number) {
+		const minutes = Math.floor(seconds / 60);
+		return minutes ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
+	}
 </script>
 
 <svelte:head>
@@ -329,13 +222,18 @@
 				<p>Elige las portadas que quieras reunir en Canciones que te gustan.</p>
 			</div>
 
+			{#if connectionError}<p class="catalog-message" role="alert">{connectionError}</p>{/if}
 			{#if playlistStatus === 'loading'}
 				<p class="catalog-message" role="status">Cargando tus playlists…</p>
 			{:else if playlistStatus === 'error'}
 				<div class="catalog-message">
-					<p role="alert">No se pudieron cargar tus playlists.</p>
-					<button class="discoteca-action" type="button" on:click={getUserPlaylists}
-						>Volver a cargar</button
+					<p role="alert">{playlistError}</p>
+					<button
+						class="discoteca-action"
+						type="button"
+						disabled={loginPending}
+						on:click={needsLogin ? login : loadPlaylists}
+						>{needsLogin ? 'Conectar con Spotify' : 'Volver a cargar'}</button
 					>
 				</div>
 			{:else if !userPlaylists.length}
@@ -362,11 +260,16 @@
 						Ordena por fecha las canciones de tus playlists y envía una sola copia de cada una a
 						Canciones que te gustan.
 					</p>
+					{#if connectionError}<p class="catalog-message" role="alert">{connectionError}</p>{/if}
 					{#if restoringSession}
 						<p class="catalog-message" role="status">Comprobando la sesión…</p>
 					{:else}
-						<button type="button" class="discoteca-action" on:click={login}
-							>Conectar con Spotify</button
+						<button
+							type="button"
+							class="discoteca-action"
+							disabled={loginPending}
+							on:click={retrySession ? restoreSession : login}
+							>{retrySession ? 'Volver a comprobar la sesión' : 'Conectar con Spotify'}</button
 						>
 					{/if}
 				</div>
@@ -403,13 +306,14 @@
 										title={'Quitar ' + playlist.name}
 										on:click={() => togglePlaylist(playlist.id)}
 									>
-										{#if playlist.images?.[0]?.url}
+										{#if playlist.coverUrl}
 											<img
-												src={playlist.images[0].url}
+												src={playlist.coverUrl}
 												alt=""
 												width="36"
 												height="36"
 												loading="lazy"
+												referrerpolicy="no-referrer"
 												on:error={(event) => event.currentTarget.setAttribute('hidden', '')}
 											/>
 										{/if}
@@ -496,8 +400,8 @@
 					<button
 						class="discoteca-action"
 						type="button"
-						on:click={onFinish}
-						disabled={isProcessing || !selectedPlaylists.size}
+						on:click={() => transfer()}
+						disabled={isProcessing || needsLogin || !selectedPlaylists.size}
 					>
 						{isProcessing ? 'Enviando…' : 'Enviar a Canciones que te gustan'}
 					</button>
@@ -514,33 +418,60 @@
 											>{/if}
 									</p>
 								{/if}
-							{:else if transferError}
-								<p class="send-error" role="alert">
-									<strong>El envío se interrumpió.</strong><br />Vuelve a pulsar «Enviar» para
-									intentarlo de nuevo.
-								</p>
-							{:else if transferResult}
-								<p role="status">
-									<strong>Envío finalizado</strong><br />
-									{transferResult.tracks.length}
-									{transferResult.tracks.length === 1
-										? 'canción preparada'
-										: 'canciones preparadas'} · {transferResult.duplicates}
-									{transferResult.duplicates === 1 ? 'repetición omitida' : 'repeticiones omitidas'}
-								</p>
+							{:else}
+								{#if transferError}<p class="send-error" role="alert">
+										<strong>{transferError}</strong>
+									</p>{/if}
+								{#if transferResult}
+									{@const pending = transferResult.pending.length}
+									<p role="status">
+										<strong
+											>{pending
+												? 'Envío sin completar'
+												: transferResult.tracks.length
+													? 'Envío finalizado'
+													: 'No hay canciones disponibles para enviar'}</strong
+										><br />
+										{transferResult.confirmed} confirmadas · {pending} pendientes · {transferResult.duplicates}
+										{transferResult.duplicates === 1
+											? 'repetición omitida'
+											: 'repeticiones omitidas'}
+									</p>
+								{/if}
+								{#if needsLogin}
+									<button
+										class="discoteca-action"
+										type="button"
+										disabled={loginPending}
+										on:click={login}>Conectar con Spotify</button
+									>
+									{#if connectionError}<p class="send-error" role="alert">{connectionError}</p>{/if}
+								{:else if transferResult?.pending.length}
+									<button class="clear" type="button" on:click={() => transfer(true)}
+										>Reintentar pendientes</button
+									>
+								{/if}
 							{/if}
 
-							{#if skippedLocalTracks.length}
+							{#if transferResult?.unavailable}
+								<p>
+									{transferResult.unavailable}
+									{transferResult.unavailable === 1
+										? 'elemento no disponible o incompatible'
+										: 'elementos no disponibles o incompatibles'}
+								</p>
+							{/if}
+							{#if transferResult?.local.length}
 								<details>
 									<summary
-										>{skippedLocalTracks.length}
-										{skippedLocalTracks.length === 1
+										>{transferResult.local.length}
+										{transferResult.local.length === 1
 											? 'archivo local omitido'
 											: 'archivos locales omitidos'}</summary
 									>
 									<ul class="result-list">
-										{#each skippedLocalTracks as track}
-											<li><strong>{track.name}</strong><span>{track.artist}</span></li>
+										{#each transferResult.local as track}
+											<li><strong>{track.name}</strong><span>{track.artists.join(', ')}</span></li>
 										{/each}
 									</ul>
 								</details>
@@ -550,14 +481,12 @@
 								<details>
 									<summary>Ver orden de envío</summary>
 									<ol class="result-list">
-										{#each transferResult.tracks as { track, trackId, addedAt } (trackId)}
+										{#each transferResult.tracks as track (track.id)}
 											<li>
 												<strong>{track.name}</strong>
-												{#if track.artists?.length}<span
-														>{track.artists.map((artist) => artist.name).join(', ')}</span
-													>{/if}
-												{#if addedAt}<time datetime={addedAt}
-														>{new Date(addedAt).toLocaleDateString('es-MX', dateFormat)}</time
+												{#if track.artists?.length}<span>{track.artists.join(', ')}</span>{/if}
+												{#if track.addedAt}<time datetime={track.addedAt}
+														>{dateFormat.format(new Date(track.addedAt))}</time
 													>{/if}
 											</li>
 										{/each}

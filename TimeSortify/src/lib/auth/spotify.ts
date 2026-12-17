@@ -1,151 +1,274 @@
-// Spotify config
-export const CLIENT_ID = "2aa184d4fa11439eaad5294d88f2ed15";
-export const REDIRECT_URI = "http://127.0.0.1:5173/callback";
-export const SCOPES = [
-    "playlist-read-private",
-    "playlist-read-collaborative",
-    "user-library-modify",
-    "user-library-read"
-].join(" ");
+// The OAuth client ID identifies this public client. It is not a client secret.
+const CLIENT_ID = '2aa184d4fa11439eaad5294d88f2ed15';
+const ACCOUNTS = 'https://accounts.spotify.com';
+export const SPOTIFY_API = 'https://api.spotify.com';
+const SCOPES = 'playlist-read-private playlist-read-collaborative user-library-modify';
+const TRANSACTION_KEY = 'timesortify.spotify.transaction';
+const SESSION_KEY = 'timesortify.spotify.session';
+const REQUEST_TIMEOUT = 15_000;
 
-// PKCE Helpers
-export async function generateCodeVerifier(lenght = 128) {
-    let text = "";
-    const possible = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
+type Session = { accessToken: string; refreshToken: string; expiresAt: number };
+type Transaction = { verifier: string; state: string; redirectUri: string; expiresAt: number };
 
-    for (let i = 0; i < lenght; i++) {
-        text += possible.charAt(Math.floor(Math.random() * possible.length));
-    }
-    return text;
+let renewal: Promise<Session> | undefined;
+let rateLimitedUntil = 0;
+
+export class SpotifyError extends Error {
+	readonly status?: number;
+	readonly retryAfter?: number;
+
+	constructor(message: string, status?: number, retryAfter?: number) {
+		super(message);
+		this.status = status;
+		this.retryAfter = retryAfter;
+	}
 }
 
-export async function generateCodeChallenge(codeVerifier: string) {
-    const data = new TextEncoder().encode(codeVerifier);
-    const digest = await crypto.subtle.digest("SHA-256", data);
-    return btoa(String.fromCharCode(...new Uint8Array(digest)))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
+export function isSessionExpired(error: unknown): boolean {
+	return error instanceof SpotifyError && error.status === 401;
 }
 
-// Token storage
-let accessToken = '';
-
-export function setAccessToken(token: string) {
-    accessToken = token;
+export function spotifyErrorMessage(error: unknown, fallback: string): string {
+	return error instanceof SpotifyError ? error.message : fallback;
 }
 
-// Exchange code
-export async function exchangeCodeForToken(code: string, verifier: string) {
-    const body = new URLSearchParams({
-        client_id: CLIENT_ID,
-        grant_type: "authorization_code",
-        code,
-        redirect_uri: REDIRECT_URI,
-        code_verifier: verifier
-    });
-
-    const res = await fetch("https://accounts.spotify.com/api/token", {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body
-    });
-
-    if (!res.ok) {
-        throw new Error("Failed to Exchange code for Token");
-    }
-
-    const data = await res.json();
-
-    setAccessToken(data.access_token);
-
-    return data;
+function readStored<T>(key: string): Partial<T> | null {
+	const stored = sessionStorage.getItem(key);
+	if (!stored) return null;
+	try {
+		return JSON.parse(stored);
+	} catch {
+		sessionStorage.removeItem(key);
+		return null;
+	}
 }
 
-
-// Spotify API calls
-export async function getUserProfile() {
-    const res = await fetch('https://api.spotify.com/v1/me', {
-        headers: {Authorization: `Bearer ${accessToken}`}
-    });
-
-    const data = await res.json();
-
-    if (!res.ok) {
-        throw new Error(
-            data?.error?.message || "Failed to fetch user profile"
-        );
-    }
-
-    return data;
+export function clearLegacySpotifyStorage(): void {
+	localStorage.removeItem('spotify_token');
+	localStorage.removeItem('verifier');
 }
 
-export async function getAllUserPlaylist() {
-    let playlists: any[] = [];
-    let url: string | null = "https://api.spotify.com/v1/me/playlists?limit=50";
-
-    while (url) {
-        const res = await fetch(url, {
-            headers: { Authorization: `Bearer ${accessToken}` },
-        });
-
-        const data = await res.json();
-
-        if (!res.ok) {
-            throw new Error(
-                data?.error?.message || "Failed to fetch playlists"
-            );
-        }
-
-        playlists = playlists.concat(data.items);
-        url = data.next;
-    }
-
-    return playlists;
+function readSession(): Session | null {
+	const value = readStored<Session>(SESSION_KEY);
+	if (
+		typeof value?.accessToken !== 'string' ||
+		!value.accessToken ||
+		typeof value.refreshToken !== 'string' ||
+		!value.refreshToken ||
+		typeof value.expiresAt !== 'number' ||
+		!Number.isFinite(value.expiresAt)
+	)
+		return null;
+	return {
+		accessToken: value.accessToken,
+		refreshToken: value.refreshToken,
+		expiresAt: value.expiresAt
+	};
 }
 
-
-export async function getAllPlaylistTracks(playlistId: string) {
-    let allTracks: any[] = [];
-    let offset = 0;
-    const limit = 100;
-
-    while (true) {
-        const res = await fetch(`https://api.spotify.com/v1/playlists/${playlistId}/tracks?limit=${limit}&offset=${offset}`,
-			{
-				headers: { Authorization: `Bearer ${accessToken}` }
-			}
-		);
-
-        const data = await res.json();
-
-        if (!res.ok) {
-            throw new Error(data?.error?.message || 'Failed to fetch playlist tracks');
-        }
-
-        allTracks.push(...data.items);
-
-        if (data.items.length < limit) break;
-
-        offset += limit;
-    }
-
-    return allTracks;
-
+export function hasSpotifySession(): boolean {
+	return readSession() !== null;
 }
 
-export async function addTracksToLiked(trackIds: string[]) {
-   const res = await fetch("https://api.spotify.com/v1/me/tracks", {
-		method: "PUT",
-		headers: {
-			Authorization: `Bearer ${accessToken}`,
-			"Content-Type": "application/json"
-		},
-		body: JSON.stringify({ ids: trackIds })
+function randomHex(bytes: number): string {
+	return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (byte) =>
+		byte.toString(16).padStart(2, '0')
+	).join('');
+}
+
+export async function createSpotifyAuthorizationUrl(origin: string): Promise<URL> {
+	const verifier = randomHex(32);
+	const state = randomHex(32);
+	const redirectUri = new URL('/callback', origin).href;
+	const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+	const challenge = btoa(String.fromCharCode(...new Uint8Array(digest)))
+		.replace(/\+/g, '-')
+		.replace(/\//g, '_')
+		.replace(/=+$/, '');
+
+	const transaction: Transaction = {
+		verifier,
+		state,
+		redirectUri,
+		expiresAt: Date.now() + 15 * 60_000
+	};
+	sessionStorage.setItem(TRANSACTION_KEY, JSON.stringify(transaction));
+
+	const url = new URL('/authorize', ACCOUNTS);
+	url.search = new URLSearchParams({
+		client_id: CLIENT_ID,
+		response_type: 'code',
+		redirect_uri: redirectUri,
+		scope: SCOPES,
+		state,
+		code_challenge_method: 'S256',
+		code_challenge: challenge
+	}).toString();
+	return url;
+}
+
+export async function completeSpotifyAuthorization(params: URLSearchParams): Promise<void> {
+	const transaction = readStored<Transaction>(TRANSACTION_KEY);
+	if (
+		typeof transaction?.expiresAt !== 'number' ||
+		!Number.isFinite(transaction.expiresAt) ||
+		transaction.expiresAt <= Date.now()
+	) {
+		sessionStorage.removeItem(TRANSACTION_KEY);
+		throw new SpotifyError('La solicitud de conexión venció. Vuelve a conectar con Spotify.');
+	}
+	if (
+		typeof transaction.state !== 'string' ||
+		!transaction.state ||
+		params.get('state') !== transaction.state ||
+		typeof transaction.verifier !== 'string' ||
+		!transaction.verifier ||
+		typeof transaction.redirectUri !== 'string' ||
+		!transaction.redirectUri
+	) {
+		throw new SpotifyError('No se pudo validar la conexión. Vuelve a conectar con Spotify.');
+	}
+
+	sessionStorage.removeItem(TRANSACTION_KEY);
+	const code = params.get('code');
+	if (params.has('error') || !code) {
+		throw new SpotifyError('No se completó la autorización de Spotify.');
+	}
+
+	await requestTokens({
+		grant_type: 'authorization_code',
+		code,
+		redirect_uri: transaction.redirectUri,
+		code_verifier: transaction.verifier
 	});
+}
 
-    if (!res.ok) {
-        const error = await res.json();
-        throw new Error(error?.error?.message || "Failed to Add Tracks");
-    }
+async function requestTokens(fields: Record<string, string>, existing?: Session): Promise<Session> {
+	const response = await fetch(new URL('/api/token', ACCOUNTS), {
+		method: 'POST',
+		body: new URLSearchParams({ ...fields, client_id: CLIENT_ID }),
+		signal: AbortSignal.timeout(REQUEST_TIMEOUT),
+		redirect: 'error'
+	});
+	if (!response.ok) {
+		const data = response.status === 400 ? await response.json().catch(() => null) : null;
+		if (existing && (response.status === 401 || data?.error === 'invalid_grant')) {
+			sessionStorage.removeItem(SESSION_KEY);
+			throw expiredSession();
+		}
+		throw requestError(response);
+	}
+
+	const data: unknown = await response.json();
+	if (!data || typeof data !== 'object') throw invalidTokenResponse();
+	const { access_token, refresh_token, expires_in } = data as Record<string, unknown>;
+	const refreshToken = refresh_token ?? existing?.refreshToken;
+	if (
+		typeof access_token !== 'string' ||
+		!access_token ||
+		typeof refreshToken !== 'string' ||
+		!refreshToken ||
+		typeof expires_in !== 'number' ||
+		!Number.isFinite(expires_in) ||
+		expires_in <= 0 ||
+		!Number.isFinite(Date.now() + expires_in * 1000)
+	)
+		throw invalidTokenResponse();
+
+	const session = {
+		accessToken: access_token,
+		refreshToken,
+		expiresAt: Date.now() + expires_in * 1000
+	};
+	sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
+	return session;
+}
+
+function invalidTokenResponse(): SpotifyError {
+	return new SpotifyError('Spotify devolvió una sesión incompleta.');
+}
+
+function expiredSession(): SpotifyError {
+	return new SpotifyError('Tu sesión de Spotify venció. Vuelve a conectar.', 401);
+}
+
+function renewSession(session: Session): Promise<Session> {
+	renewal ??= requestTokens(
+		{ grant_type: 'refresh_token', refresh_token: session.refreshToken },
+		session
+	).finally(() => {
+		renewal = undefined;
+	});
+	return renewal;
+}
+
+function requestError(response: Response): SpotifyError {
+	if (response.status === 429) {
+		const seconds = Number(response.headers.get('Retry-After'));
+		const wait = Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : undefined;
+		if (wait) rateLimitedUntil = Math.max(rateLimitedUntil, Date.now() + wait * 1000);
+		return rateLimitError(wait);
+	}
+	if (response.status === 403) return new SpotifyError('Spotify no autorizó esta operación.', 403);
+	return new SpotifyError('Spotify no pudo completar la solicitud.', response.status);
+}
+
+function rateLimitError(wait?: number): SpotifyError {
+	return new SpotifyError(
+		wait
+			? `Spotify limitó las solicitudes. Espera ${wait} s antes de volver a intentarlo.`
+			: 'Spotify limitó las solicitudes. Vuelve a intentarlo más tarde.',
+		429,
+		wait
+	);
+}
+
+export async function spotifyRequest(
+	url: URL,
+	method: 'GET' | 'PUT' = 'GET',
+	body?: string
+): Promise<Response> {
+	if (
+		url.origin !== SPOTIFY_API ||
+		url.username ||
+		url.password ||
+		!url.pathname.startsWith('/v1/')
+	) {
+		throw new SpotifyError('Destino de Spotify no válido.');
+	}
+	const wait = Math.ceil((rateLimitedUntil - Date.now()) / 1000);
+	if (wait > 0) throw rateLimitError(wait);
+
+	const saved = readSession();
+	if (!saved) throw expiredSession();
+	const session = saved.expiresAt <= Date.now() + 30_000 ? await renewSession(saved) : saved;
+
+	const send = (accessToken: string) =>
+		fetch(url, {
+			method,
+			headers: {
+				Authorization: `Bearer ${accessToken}`,
+				...(body ? { 'Content-Type': 'application/json' } : {})
+			},
+			body,
+			redirect: 'error',
+			signal: AbortSignal.timeout(REQUEST_TIMEOUT)
+		});
+
+	let response = await send(session.accessToken);
+	if (response.status === 401) {
+		const current = readSession();
+		if (!current) throw expiredSession();
+		const refreshed =
+			current.accessToken === session.accessToken ? await renewSession(current) : current;
+		response = await send(refreshed.accessToken);
+		if (response.status === 401) {
+			if (readSession()?.accessToken === refreshed.accessToken)
+				sessionStorage.removeItem(SESSION_KEY);
+			throw expiredSession();
+		}
+	}
+
+	if (!response.ok) throw requestError(response);
+	return response;
 }

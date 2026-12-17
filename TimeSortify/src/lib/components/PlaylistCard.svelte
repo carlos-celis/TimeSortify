@@ -1,14 +1,12 @@
 <script lang="ts">
-	export let playlist: {
-		name: string;
-		images?: { url: string }[] | null;
-		tracks?: { total: number };
-	};
+	import type { SpotifyPlaylist } from '$lib/spotify-api';
+
+	export let playlist: SpotifyPlaylist;
 	export let selected = false;
 	export let disabled = false;
 
 	let failedCover: string | undefined;
-	$: cover = playlist.images?.[0]?.url;
+	$: cover = playlist.coverUrl;
 </script>
 
 <button type="button" class="sleeve" aria-pressed={selected} {disabled} on:click>
@@ -20,6 +18,7 @@
 				width="440"
 				height="440"
 				loading="lazy"
+				referrerpolicy="no-referrer"
 				on:error={() => (failedCover = cover)}
 			/>
 		{:else}
@@ -28,9 +27,9 @@
 		<span class="sticker" aria-hidden="true">{selected ? '✓' : '+'}</span>
 	</span>
 	<strong>{playlist.name}</strong>
-	{#if playlist.tracks?.total !== undefined}
+	{#if playlist.trackCount !== undefined}
 		<span class="sleeve-tracks"
-			>{playlist.tracks.total} {playlist.tracks.total === 1 ? 'pista' : 'pistas'}</span
+			>{playlist.trackCount} {playlist.trackCount === 1 ? 'pista' : 'pistas'}</span
 		>
 	{/if}
 </button>

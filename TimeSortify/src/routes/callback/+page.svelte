@@ -1,26 +1,19 @@
 <script lang="ts">
-    import {onMount} from 'svelte';
-    import { setAccessToken } from "$lib/auth/spotify";
-    import {exchangeCodeForToken} from "$lib/auth/spotify";
+	import { onMount } from 'svelte';
+	import { completeSpotifyAuthorization, spotifyErrorMessage } from '$lib/auth/spotify';
 
-    onMount(async () => {
-        const urlParams = new URLSearchParams(window.location.search);
-        const code = urlParams.get("code");
-        const verifier = localStorage.getItem("verifier");
+	let error = $state('');
 
-        if (!code || !verifier) {
-            console.error("Missing code or verifier");
-            return;
-        }
-
-        const token = await exchangeCodeForToken(code, verifier);
-
-        setAccessToken(token.access_token);
-
-        localStorage.setItem("spotify_token", token.access_token);
-
-        window.location.replace("/");
-    });
+	onMount(async () => {
+		const params = new URLSearchParams(window.location.search);
+		try {
+			window.history.replaceState(window.history.state, '', window.location.pathname);
+			await completeSpotifyAuthorization(params);
+			window.location.replace('/');
+		} catch (cause) {
+			error = spotifyErrorMessage(cause, 'No se pudo conectar con Spotify. Inténtalo de nuevo.');
+		}
+	});
 </script>
 
 <svelte:head>
@@ -29,8 +22,14 @@
 
 <main class="callback">
 	<span class="discoteca-brand">TimeSortify</span>
-	<h1>Conectando con Spotify.</h1>
-	<p role="status">Abriendo tu discoteca.</p>
+	{#if error}
+		<h1>No se completó la conexión.</h1>
+		<p role="alert">{error}</p>
+		<a class="discoteca-action" href="/">Volver a TimeSortify</a>
+	{:else}
+		<h1>Conectando con Spotify.</h1>
+		<p role="status">Abriendo tu discoteca.</p>
+	{/if}
 </main>
 
 <style>
@@ -52,5 +51,10 @@
 		border-left: 2px solid var(--discoteca-accent);
 		padding-left: 0.75rem;
 		color: var(--discoteca-muted);
+	}
+	a {
+		display: inline-flex;
+		align-items: center;
+		margin-top: 1rem;
 	}
 </style>
