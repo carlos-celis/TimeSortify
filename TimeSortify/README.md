@@ -26,3 +26,12 @@ npm audit
 ```
 
 Las pruebas automatizadas usan el ejecutor de Node.js y respuestas simuladas de Spotify. El informe técnico está en [docs/AUDIT_REPORT.md](../docs/AUDIT_REPORT.md).
+
+Para ejecutar las pruebas de navegador, instala Chromium de Playwright y ejecuta la suite E2E.
+
+```sh
+npx playwright install chromium
+npm run test:e2e
+```
+
+La suite compila la aplicación, inicia una vista previa en loopback y simula todas las solicitudes a Spotify. Puedes usar un navegador Chromium ya instalado indicando su ejecutable en `QA_CHROMIUM_PATH`.

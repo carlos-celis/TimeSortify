@@ -38,7 +38,7 @@
 	cursor: pointer;
 }
 
-button:disabled {
+button:is(:disabled, [aria-disabled='true']) {
 	cursor: not-allowed;
 }
 
@@ -73,11 +73,11 @@ button:disabled {
 	line-height: 1.17;
 }
 
-.discoteca-action:hover:enabled {
+.discoteca-action:hover:enabled:not([aria-disabled='true']) {
 	background: var(--discoteca-accent-hover);
 }
 
-.discoteca-action:disabled {
+.discoteca-action:is(:disabled, [aria-disabled='true']) {
 	border-color: var(--discoteca-line);
 	background: var(--discoteca-line);
 	color: var(--discoteca-muted);

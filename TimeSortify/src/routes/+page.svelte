@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import {
 		clearLegacySpotifyStorage,
 		createSpotifyAuthorizationUrl,
@@ -46,6 +46,9 @@
 	let playlistError = '';
 	let needsLogin = false;
 	let drawer: HTMLDialogElement;
+	let drawerOpen = false;
+	let sendButton: HTMLButtonElement;
+	let playlistList: HTMLUListElement;
 
 	const dateFormat = new Intl.DateTimeFormat('es-MX', {
 		day: 'numeric',
@@ -65,6 +68,35 @@
 		selectedSources.length && selectedSources.every((playlist) => playlist.trackCount !== undefined)
 			? selectedSources.reduce((total, playlist) => total + (playlist.trackCount ?? 0), 0)
 			: null;
+
+	$: pendingCount = transferResult?.pending.length ?? 0;
+	$: shelfStatus = isProcessing
+		? 'Envío en curso'
+		: transferError || pendingCount
+			? 'Envío sin completar'
+			: transferResult
+				? transferResult.tracks.length
+					? 'Envío finalizado'
+					: 'Sin canciones disponibles'
+				: '';
+
+	function openDrawer() {
+		drawer.showModal();
+		drawerOpen = true;
+	}
+
+	async function prepareAnotherTransfer() {
+		transferResult = null;
+		transferError = '';
+		await tick();
+		if (sendButton.disabled) drawer.querySelector<HTMLButtonElement>('.close')?.focus();
+		else sendButton.focus();
+	}
+
+	function clearSelection() {
+		selectedPlaylists = new Set();
+		playlistList.querySelector('button')?.focus();
+	}
 
 	function togglePlaylist(id: string) {
 		if (isProcessing) return;
@@ -130,7 +162,7 @@
 	}
 
 	async function transfer(retry = false) {
-		if (isProcessing || needsLogin) return;
+		if (isProcessing || needsLogin || (!retry && pendingCount)) return;
 		const previous = retry ? transferResult : null;
 		const playlistIds = [...selectedPlaylists];
 		if (retry ? !previous?.pending.length : !playlistIds.length) return;
@@ -186,6 +218,14 @@
 			);
 		} finally {
 			isProcessing = false;
+			await tick();
+			if (
+				drawerOpen &&
+				document.activeElement === sendButton &&
+				sendButton.getBoundingClientRect().bottom + 6 > drawer.getBoundingClientRect().bottom
+			) {
+				sendButton.scrollIntoView({ block: 'nearest' });
+			}
 		}
 	}
 
@@ -239,7 +279,7 @@
 			{:else if !userPlaylists.length}
 				<p class="catalog-message">Las playlists que crees en Spotify aparecerán aquí.</p>
 			{:else}
-				<ul class="records" aria-label="Tus playlists">
+				<ul class="records" aria-label="Tus playlists" bind:this={playlistList}>
 					{#each userPlaylists as playlist (playlist.id)}
 						<li>
 							<PlaylistCard
@@ -290,7 +330,8 @@
 							>{selectedPlaylists.size}
 							{selectedPlaylists.size === 1 ? 'playlist' : 'playlists'}</strong
 						>
-						{#if sourceTrackCount !== null}<span
+						{#if shelfStatus && !drawerOpen}<span>{shelfStatus}</span>
+						{:else if sourceTrackCount !== null}<span
 								>{sourceTrackCount} {sourceTrackCount === 1 ? 'pista' : 'pistas'} en origen</span
 							>{/if}
 					</p>
@@ -326,22 +367,20 @@
 				</div>
 				<div class="shelf-actions">
 					{#if selectedPlaylists.size > 1}
-						<button
-							class="clear"
-							type="button"
-							on:click={() => (selectedPlaylists = new Set())}
-							disabled={isProcessing}>Vaciar</button
+						<button class="clear" type="button" on:click={clearSelection} disabled={isProcessing}
+							>Vaciar</button
 						>
 					{/if}
 					<button
 						class="discoteca-action"
 						type="button"
-						on:click={() => drawer.showModal()}
+						on:click={openDrawer}
+						aria-haspopup="dialog"
 						disabled={!selectedPlaylists.size && !transferResult && !transferError}
 					>
 						{isProcessing
 							? 'Ver progreso'
-							: transferResult
+							: transferResult || transferError
 								? 'Envío y resultado'
 								: 'Preparar envío'}
 					</button>
@@ -349,7 +388,7 @@
 			</div>
 		</aside>
 
-		<dialog bind:this={drawer} aria-labelledby="drawer-title">
+		<dialog bind:this={drawer} aria-labelledby="drawer-title" on:close={() => (drawerOpen = false)}>
 			<div class="drawer-body">
 				<header class="drawer-head">
 					<span class="discoteca-brand">TimeSortify</span>
@@ -397,21 +436,31 @@
 								? `${selectedPlaylists.size} playlists seleccionadas`
 								: 'Selecciona al menos una playlist en la discoteca.'}
 					</p>
+					{#if transferError && !isProcessing}
+						<p class="send-error" role="alert"><strong>{transferError}</strong></p>
+					{/if}
 					<button
 						class="discoteca-action"
 						type="button"
-						on:click={() => transfer()}
-						disabled={isProcessing || needsLogin || !selectedPlaylists.size}
+						bind:this={sendButton}
+						on:click={() => transfer(pendingCount > 0)}
+						aria-disabled={isProcessing}
+						disabled={needsLogin || (!selectedPlaylists.size && !pendingCount)}
 					>
-						{isProcessing ? 'Enviando…' : 'Enviar a Canciones que te gustan'}
+						{isProcessing
+							? 'Enviando…'
+							: pendingCount
+								? 'Reintentar pendientes'
+								: 'Enviar a Canciones que te gustan'}
 					</button>
 
 					{#if isProcessing || transferError || transferResult}
 						<section class="transfer-status" aria-label="Estado del envío">
 							{#if isProcessing}
 								<p role="status"><strong>{progressText}</strong></p>
+								<progress max="100" value={progress || undefined} aria-label="Progreso del envío"
+								></progress>
 								{#if progress > 0}
-									<progress max="100" value={progress} aria-label="Progreso del envío"></progress>
 									<p class="progress-label">
 										<span>{progress}%</span>{#if etaSeconds > 0}<span
 												>{formatETA(etaSeconds)} est.</span
@@ -419,9 +468,6 @@
 									</p>
 								{/if}
 							{:else}
-								{#if transferError}<p class="send-error" role="alert">
-										<strong>{transferError}</strong>
-									</p>{/if}
 								{#if transferResult}
 									{@const pending = transferResult.pending.length}
 									<p role="status">
@@ -432,7 +478,9 @@
 													? 'Envío finalizado'
 													: 'No hay canciones disponibles para enviar'}</strong
 										><br />
-										{transferResult.confirmed} confirmadas · {pending} pendientes · {transferResult.duplicates}
+										{transferResult.confirmed}
+										{transferResult.confirmed === 1 ? 'confirmada' : 'confirmadas'} · {pending}
+										{pending === 1 ? 'pendiente' : 'pendientes'} · {transferResult.duplicates}
 										{transferResult.duplicates === 1
 											? 'repetición omitida'
 											: 'repeticiones omitidas'}
@@ -447,8 +495,8 @@
 									>
 									{#if connectionError}<p class="send-error" role="alert">{connectionError}</p>{/if}
 								{:else if transferResult?.pending.length}
-									<button class="clear" type="button" on:click={() => transfer(true)}
-										>Reintentar pendientes</button
+									<button class="clear" type="button" on:click={prepareAnotherTransfer}
+										>Preparar otro envío</button
 									>
 								{/if}
 							{/if}
@@ -606,7 +654,7 @@
 		justify-content: space-between;
 		gap: 0.55rem 1rem;
 		min-height: 6.2rem;
-		padding-block: 0.75rem;
+		padding-block: 0.75rem max(0.75rem, env(safe-area-inset-bottom));
 	}
 
 	.selection,
@@ -708,6 +756,8 @@
 		padding: 0;
 		overflow: auto;
 		overscroll-behavior: contain;
+		scroll-padding-block-start: 5rem;
+		scroll-padding-block-end: 0.75rem;
 		background: var(--discoteca-paper);
 		color: var(--discoteca-ink);
 	}
@@ -738,6 +788,11 @@
 	}
 
 	.drawer-head {
+		position: sticky;
+		top: 0;
+		z-index: 1;
+		padding-top: 0.4rem;
+		background: var(--discoteca-paper);
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
@@ -795,7 +850,7 @@
 		display: flex;
 		align-items: center;
 		gap: 0.55rem;
-		min-height: 2.15rem;
+		min-height: 2.75rem;
 	}
 
 	.jacket-options input {
@@ -953,6 +1008,9 @@
 	}
 
 	@media (max-width: 24rem) {
+		.opening h1 {
+			font-size: clamp(2.8rem, 13vw, 3.15rem);
+		}
 		.imprint {
 			font-size: 0.76rem;
 		}
