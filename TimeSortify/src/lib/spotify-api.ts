@@ -72,7 +72,10 @@ async function getPages<T>(
 	while (true) {
 		const page = record(await response.json());
 		if (!Array.isArray(page.items) || (page.next != null && typeof page.next !== 'string')) {
-			throw new SpotifyError('Spotify devolvió una página incompleta.');
+			throw new SpotifyError({
+				es: 'Spotify devolvió una página incompleta.',
+				en: 'Spotify returned an incomplete page.'
+			});
 		}
 		for (const value of page.items) {
 			const item = convert(value);
@@ -83,7 +86,10 @@ async function getPages<T>(
 		const next = new URL(page.next, first);
 		next.hash = '';
 		if (next.origin !== first.origin || next.pathname !== first.pathname || seen.has(next.href)) {
-			throw new SpotifyError('Spotify devolvió una página siguiente no válida.');
+			throw new SpotifyError({
+				es: 'Spotify devolvió una página siguiente no válida.',
+				en: 'Spotify returned an invalid next page.'
+			});
 		}
 		seen.add(next.href);
 		response = await spotifyRequest(next);
@@ -92,7 +98,11 @@ async function getPages<T>(
 
 export async function getUserProfile(): Promise<SpotifyProfile> {
 	const profile = record(await (await spotifyRequest(route('/v1/me'))).json());
-	if (!text(profile.id)) throw new SpotifyError('Spotify devolvió un perfil incompleto.');
+	if (!text(profile.id))
+		throw new SpotifyError({
+			es: 'Spotify devolvió un perfil incompleto.',
+			en: 'Spotify returned an incomplete profile.'
+		});
 	return { id: String(profile.id), display_name: text(profile.display_name) ?? null };
 }
 
@@ -115,7 +125,11 @@ export function getAllUserPlaylists(): Promise<SpotifyPlaylist[]> {
 }
 
 export function getAllPlaylistTracks(playlistId: string): Promise<PlaylistEntry[]> {
-	if (!spotifyId(playlistId)) throw new SpotifyError('Identificador de playlist no válido.');
+	if (!spotifyId(playlistId))
+		throw new SpotifyError({
+			es: 'Identificador de playlist no válido.',
+			en: 'Invalid playlist identifier.'
+		});
 	const path = `/v1/playlists/${playlistId}`;
 	return getPages(
 		route(path + '/items?limit=50'),
@@ -126,7 +140,7 @@ export function getAllPlaylistTracks(playlistId: string): Promise<PlaylistEntry[
 			const id = spotifyId(track.id) ? track.id : undefined;
 			return {
 				id,
-				name: text(track.name) ?? 'Pista no disponible',
+				name: text(track.name) ?? '',
 				artists: array(track.artists).flatMap((artist) => text(record(artist).name) ?? []),
 				addedAt: text(item.added_at) ?? null,
 				kind: isLocal
@@ -144,7 +158,10 @@ let libraryRoute: 'current' | 'legacy' = 'current';
 
 export async function addTracksToLiked(trackIds: string[]): Promise<void> {
 	if (!trackIds.length || trackIds.length > LIBRARY_BATCH_SIZE || !trackIds.every(spotifyId)) {
-		throw new SpotifyError('El lote de canciones no es válido.');
+		throw new SpotifyError({
+			es: 'El lote de canciones no es válido.',
+			en: 'Invalid track batch.'
+		});
 	}
 	if (libraryRoute === 'current') {
 		const current = route('/v1/me/library');

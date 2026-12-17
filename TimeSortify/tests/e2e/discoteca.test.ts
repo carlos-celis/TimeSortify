@@ -8,6 +8,7 @@ let server: PreviewServer;
 let browser: Browser;
 let origin: string;
 const sendLabel = 'Enviar a Canciones que te gustan';
+const portraitCover = 'https://covers.example.test/portrait.svg';
 const entry = (id: string, day = '01') => ({
 	added_at: `2025-01-${day}`,
 	item: { id, type: 'track', name: `Tema ${id}` }
@@ -32,9 +33,11 @@ after(async () => {
 async function mockSpotify(
 	page: Page,
 	options: {
+		locale?: string;
 		signedIn?: boolean;
 		expired?: boolean;
 		emptyCatalog?: boolean;
+		portrait?: boolean;
 		entries?: Entry[];
 		profileStatuses?: ResponseMode[];
 		writeStatuses?: ResponseMode[];
@@ -67,6 +70,12 @@ async function mockSpotify(
 		const request = route.request();
 		const url = new URL(request.url());
 		if (url.origin === origin) return route.continue();
+		if (options.portrait && url.href === portraitCover) {
+			return route.fulfill({
+				contentType: 'image/svg+xml',
+				body: '<svg xmlns="http://www.w3.org/2000/svg" width="180" height="320"><rect width="180" height="320" fill="purple"/></svg>'
+			});
+		}
 		const cors = {
 			'access-control-allow-origin': origin,
 			'access-control-allow-headers': 'authorization,content-type',
@@ -118,6 +127,7 @@ async function mockSpotify(
 								id: 'Own',
 								name: 'Archivo de pruebas',
 								owner: { id: 'owner' },
+								images: options.portrait ? [{ url: portraitCover }] : [],
 								items: { total: (options.entries ?? sample).length }
 							},
 							{ id: 'Other', name: 'Lista ajena', owner: { id: 'someone' }, items: { total: 1 } }
@@ -157,6 +167,7 @@ async function exercise(
 	run: (page: Page, mock: Awaited<ReturnType<typeof mockSpotify>>) => Promise<void>
 ) {
 	const page = await browser.newPage({
+		locale: options?.locale ?? 'es-MX',
 		viewport: { width: 390, height: 844 },
 		reducedMotion: 'reduce'
 	});
@@ -179,6 +190,46 @@ async function dialogFor(page: Page) {
 	await page.getByRole('button', { name: 'Preparar envío' }).click();
 	return page.getByRole('dialog');
 }
+
+test('browser language initializes the interface and a manual choice survives reload', async () => {
+	await exercise({ locale: 'en-US', writeStatuses: [403] }, async (page) => {
+		const playlist = page.getByRole('button', { name: 'Archivo de pruebas 3 tracks' });
+		await playlist.click();
+		assert.equal(await page.locator('html').getAttribute('lang'), 'en');
+		assert.equal(await page.getByRole('combobox', { name: 'Language' }).inputValue(), 'en');
+		await page.getByRole('button', { name: 'Prepare transfer' }).click();
+		await page.getByRole('button', { name: 'Send to Liked Songs' }).click();
+		await page.getByRole('alert').filter({ hasText: 'Spotify did not authorize' }).waitFor();
+		await page.keyboard.press('Escape');
+		await page.getByRole('combobox', { name: 'Language' }).selectOption('es');
+		await page.getByRole('heading', { name: 'Tu discoteca.' }).waitFor();
+		assert.equal(
+			await page
+				.getByRole('button', { name: 'Archivo de pruebas 3 pistas' })
+				.getAttribute('aria-pressed'),
+			'true'
+		);
+		await page.getByRole('button', { name: 'Envío y resultado' }).click();
+		await page.getByRole('alert').filter({ hasText: 'Spotify no autorizó' }).waitFor();
+		const response = await page.reload();
+		assert.match(await response!.text(), /<html lang="es">/);
+		assert.equal(await page.getByRole('combobox', { name: 'Idioma' }).inputValue(), 'es');
+		await page.getByRole('combobox', { name: 'Idioma' }).selectOption('en');
+		assert.equal(await page.locator('html').getAttribute('lang'), 'en');
+	});
+});
+
+test('OAuth callback uses the saved language', async () => {
+	await exercise({ locale: 'es-MX', signedIn: false, deny: true }, async (page) => {
+		await page.getByRole('combobox', { name: 'Idioma' }).selectOption('en');
+		await page.getByRole('button', { name: 'Connect to Spotify' }).click();
+		await page
+			.getByRole('alert')
+			.filter({ hasText: 'Spotify authorization was not completed' })
+			.waitFor();
+		assert.equal(await page.locator('html').getAttribute('lang'), 'en');
+	});
+});
 
 test('OAuth PKCE completes and only shows owned playlists', async () => {
 	await exercise({ signedIn: false }, async (page, fake) => {
@@ -232,6 +283,32 @@ test('empty catalog and empty selected playlist remain actionable without writes
 		await dialog.getByRole('button', { name: sendLabel }).click();
 		await dialog.getByRole('status').filter({ hasText: 'No hay canciones disponibles' }).waitFor();
 		assert.deepEqual(fake.writes, []);
+	});
+});
+
+test('portrait covers stay inside a square at mobile and desktop widths', async () => {
+	await exercise({ portrait: true }, async (page) => {
+		const cover = page.getByRole('button', { name: /Archivo de pruebas/ }).locator('img');
+		for (const width of [390, 1440]) {
+			await page.setViewportSize({ width, height: 900 });
+			const box = await cover.evaluate(async (img: HTMLImageElement) => {
+				await img.decode();
+				const frame = img.parentElement!.getBoundingClientRect();
+				const image = img.getBoundingClientRect();
+				return {
+					width: frame.width,
+					height: frame.height,
+					imageWidth: image.width,
+					imageHeight: image.height
+				};
+			});
+			assert.ok(
+				Math.abs(box.width - box.height) < 1,
+				`Cover frame at ${width}px: ${JSON.stringify(box)}`
+			);
+			assert.equal(box.imageWidth, box.width);
+			assert.equal(box.imageHeight, box.height);
+		}
 	});
 });
 

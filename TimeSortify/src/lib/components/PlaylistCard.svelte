@@ -1,5 +1,9 @@
 <script lang="ts">
 	import type { SpotifyPlaylist } from '$lib/spotify-api';
+	import { useLocale } from '$lib/locale-context';
+	import { messages } from '$lib/messages';
+
+	const locale = useLocale();
 
 	export let playlist: SpotifyPlaylist;
 	export let selected = false;
@@ -28,9 +32,7 @@
 	</span>
 	<strong>{playlist.name}</strong>
 	{#if playlist.trackCount !== undefined}
-		<span class="sleeve-tracks"
-			>{playlist.trackCount} {playlist.trackCount === 1 ? 'pista' : 'pistas'}</span
-		>
+		<span class="sleeve-tracks">{messages[$locale].trackCount(playlist.trackCount)}</span>
 	{/if}
 </button>
 
@@ -46,6 +48,7 @@
 		display: grid;
 		place-items: center;
 		aspect-ratio: 1;
+		overflow: hidden;
 		margin-bottom: 0.68rem;
 		background: var(--discoteca-selection);
 		box-shadow: 0 6px 0 var(--discoteca-selection);
@@ -63,6 +66,8 @@
 		transform: translateY(-6px);
 	}
 	img {
+		position: absolute;
+		inset: 0;
 		width: 100%;
 		height: 100%;
 		object-fit: cover;

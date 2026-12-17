@@ -1,3 +1,5 @@
+import type { LocalizedText } from '../locale.ts';
+
 // The OAuth client ID identifies this public client. It is not a client secret.
 const CLIENT_ID = '2aa184d4fa11439eaad5294d88f2ed15';
 const ACCOUNTS = 'https://accounts.spotify.com';
@@ -16,9 +18,11 @@ let rateLimitedUntil = 0;
 export class SpotifyError extends Error {
 	readonly status?: number;
 	readonly retryAfter?: number;
+	readonly localizedMessage?: LocalizedText;
 
-	constructor(message: string, status?: number, retryAfter?: number) {
-		super(message);
+	constructor(message: string | LocalizedText, status?: number, retryAfter?: number) {
+		super(typeof message === 'string' ? message : message.es);
+		if (typeof message !== 'string') this.localizedMessage = message;
 		this.status = status;
 		this.retryAfter = retryAfter;
 	}
@@ -28,8 +32,8 @@ export function isSessionExpired(error: unknown): boolean {
 	return error instanceof SpotifyError && error.status === 401;
 }
 
-export function spotifyErrorMessage(error: unknown, fallback: string): string {
-	return error instanceof SpotifyError ? error.message : fallback;
+export function spotifyErrorMessage(error: unknown, fallback: LocalizedText): LocalizedText {
+	return error instanceof SpotifyError ? (error.localizedMessage ?? fallback) : fallback;
 }
 
 function readStored<T>(key: string): Partial<T> | null {
@@ -115,7 +119,10 @@ export async function completeSpotifyAuthorization(params: URLSearchParams): Pro
 		transaction.expiresAt <= Date.now()
 	) {
 		sessionStorage.removeItem(TRANSACTION_KEY);
-		throw new SpotifyError('La solicitud de conexión venció. Vuelve a conectar con Spotify.');
+		throw new SpotifyError({
+			es: 'La solicitud de conexión venció. Vuelve a conectar con Spotify.',
+			en: 'The connection request expired. Reconnect to Spotify.'
+		});
 	}
 	if (
 		typeof transaction.state !== 'string' ||
@@ -126,13 +133,19 @@ export async function completeSpotifyAuthorization(params: URLSearchParams): Pro
 		typeof transaction.redirectUri !== 'string' ||
 		!transaction.redirectUri
 	) {
-		throw new SpotifyError('No se pudo validar la conexión. Vuelve a conectar con Spotify.');
+		throw new SpotifyError({
+			es: 'No se pudo validar la conexión. Vuelve a conectar con Spotify.',
+			en: 'Could not verify the connection. Reconnect to Spotify.'
+		});
 	}
 
 	sessionStorage.removeItem(TRANSACTION_KEY);
 	const code = params.get('code');
 	if (params.has('error') || !code) {
-		throw new SpotifyError('No se completó la autorización de Spotify.');
+		throw new SpotifyError({
+			es: 'No se completó la autorización de Spotify.',
+			en: 'Spotify authorization was not completed.'
+		});
 	}
 
 	await requestTokens({
@@ -185,11 +198,20 @@ async function requestTokens(fields: Record<string, string>, existing?: Session)
 }
 
 function invalidTokenResponse(): SpotifyError {
-	return new SpotifyError('Spotify devolvió una sesión incompleta.');
+	return new SpotifyError({
+		es: 'Spotify devolvió una sesión incompleta.',
+		en: 'Spotify returned an incomplete session.'
+	});
 }
 
 function expiredSession(): SpotifyError {
-	return new SpotifyError('Tu sesión de Spotify venció. Vuelve a conectar.', 401);
+	return new SpotifyError(
+		{
+			es: 'Tu sesión de Spotify venció. Vuelve a conectar.',
+			en: 'Your Spotify session expired. Reconnect to continue.'
+		},
+		401
+	);
 }
 
 function renewSession(session: Session): Promise<Session> {
@@ -209,15 +231,33 @@ function requestError(response: Response): SpotifyError {
 		if (wait) rateLimitedUntil = Math.max(rateLimitedUntil, Date.now() + wait * 1000);
 		return rateLimitError(wait);
 	}
-	if (response.status === 403) return new SpotifyError('Spotify no autorizó esta operación.', 403);
-	return new SpotifyError('Spotify no pudo completar la solicitud.', response.status);
+	if (response.status === 403)
+		return new SpotifyError(
+			{
+				es: 'Spotify no autorizó esta operación.',
+				en: 'Spotify did not authorize this operation.'
+			},
+			403
+		);
+	return new SpotifyError(
+		{
+			es: 'Spotify no pudo completar la solicitud.',
+			en: 'Spotify could not complete the request.'
+		},
+		response.status
+	);
 }
 
 function rateLimitError(wait?: number): SpotifyError {
 	return new SpotifyError(
-		wait
-			? `Spotify limitó las solicitudes. Espera ${wait} s antes de volver a intentarlo.`
-			: 'Spotify limitó las solicitudes. Vuelve a intentarlo más tarde.',
+		{
+			es: wait
+				? `Spotify limitó las solicitudes. Espera ${wait} s antes de volver a intentarlo.`
+				: 'Spotify limitó las solicitudes. Vuelve a intentarlo más tarde.',
+			en: wait
+				? `Spotify limited requests. Wait ${wait} seconds before retrying.`
+				: 'Spotify limited requests. Try again later.'
+		},
 		429,
 		wait
 	);
@@ -234,7 +274,10 @@ export async function spotifyRequest(
 		url.password ||
 		!url.pathname.startsWith('/v1/')
 	) {
-		throw new SpotifyError('Destino de Spotify no válido.');
+		throw new SpotifyError({
+			es: 'Destino de Spotify no válido.',
+			en: 'Invalid Spotify destination.'
+		});
 	}
 	const wait = Math.ceil((rateLimitedUntil - Date.now()) / 1000);
 	if (wait > 0) throw rateLimitError(wait);

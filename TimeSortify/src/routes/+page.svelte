@@ -7,6 +7,10 @@
 		isSessionExpired,
 		spotifyErrorMessage
 	} from '$lib/auth/spotify';
+	import type { LocalizedText } from '$lib/locale';
+	import { useLocale } from '$lib/locale-context';
+	import { localized, messages } from '$lib/messages';
+	import LanguageSelect from '$lib/components/LanguageSelect.svelte';
 	import PlaylistCard from '$lib/components/PlaylistCard.svelte';
 	import nightCover from '$lib/assets/discoteca-night.jpg';
 	import tapeCover from '$lib/assets/discoteca-tape.jpg';
@@ -26,6 +30,9 @@
 		type Order
 	} from '$lib/transfer';
 
+	const locale = useLocale();
+	$: t = messages[$locale];
+
 	type Transfer = ReturnType<typeof prepareTransfer> & {
 		strict: boolean;
 		confirmed: number;
@@ -34,23 +41,23 @@
 
 	let isProcessing = false;
 	let progress = 0;
-	let progressText = '';
+	let progressText: LocalizedText | null = null;
 	let etaSeconds = 0;
 	let transferResult: Transfer | null = null;
-	let transferError = '';
+	let transferError: LocalizedText | null = null;
 	let restoringSession = true;
 	let retrySession = false;
 	let loginPending = false;
-	let connectionError = '';
+	let connectionError: LocalizedText | null = null;
 	let playlistStatus: 'loading' | 'ready' | 'error' = 'loading';
-	let playlistError = '';
+	let playlistError: LocalizedText | null = null;
 	let needsLogin = false;
 	let drawer: HTMLDialogElement;
 	let drawerOpen = false;
 	let sendButton: HTMLButtonElement;
 	let playlistList: HTMLUListElement;
 
-	const dateFormat = new Intl.DateTimeFormat('es-MX', {
+	$: dateFormat = new Intl.DateTimeFormat($locale, {
 		day: 'numeric',
 		month: 'short',
 		year: 'numeric',
@@ -71,13 +78,13 @@
 
 	$: pendingCount = transferResult?.pending.length ?? 0;
 	$: shelfStatus = isProcessing
-		? 'Envío en curso'
+		? t.inProgress
 		: transferError || pendingCount
-			? 'Envío sin completar'
+			? t.incomplete
 			: transferResult
 				? transferResult.tracks.length
-					? 'Envío finalizado'
-					: 'Sin canciones disponibles'
+					? t.completed
+					: t.noSongs
 				: '';
 
 	function openDrawer() {
@@ -87,7 +94,7 @@
 
 	async function prepareAnotherTransfer() {
 		transferResult = null;
-		transferError = '';
+		transferError = null;
 		await tick();
 		if (sendButton.disabled) drawer.querySelector<HTMLButtonElement>('.close')?.focus();
 		else sendButton.focus();
@@ -109,7 +116,7 @@
 	async function loadPlaylists() {
 		if (!profile) return;
 		playlistStatus = 'loading';
-		playlistError = '';
+		playlistError = null;
 		try {
 			const playlists = await getAllUserPlaylists();
 			const seen = new Set<string>();
@@ -121,14 +128,14 @@
 			playlistStatus = 'ready';
 		} catch (error) {
 			needsLogin = isSessionExpired(error);
-			playlistError = spotifyErrorMessage(error, 'No se pudieron cargar tus playlists.');
+			playlistError = spotifyErrorMessage(error, localized('playlistError'));
 			playlistStatus = 'error';
 		}
 	}
 
 	async function restoreSession() {
 		restoringSession = true;
-		connectionError = '';
+		connectionError = null;
 		retrySession = false;
 		try {
 			clearLegacySpotifyStorage();
@@ -138,7 +145,7 @@
 			await loadPlaylists();
 		} catch (error) {
 			retrySession = retrySession && !isSessionExpired(error);
-			connectionError = spotifyErrorMessage(error, 'No se pudo comprobar tu sesión de Spotify.');
+			connectionError = spotifyErrorMessage(error, localized('sessionError'));
 		} finally {
 			restoringSession = false;
 		}
@@ -151,12 +158,12 @@
 	async function login() {
 		if (loginPending) return;
 		loginPending = true;
-		connectionError = '';
+		connectionError = null;
 		try {
 			const authorization = await createSpotifyAuthorizationUrl(window.location.origin);
 			window.location.assign(authorization.href);
 		} catch {
-			connectionError = 'No se pudo iniciar la conexión con Spotify.';
+			connectionError = localized('loginError');
 			loginPending = false;
 		}
 	}
@@ -170,8 +177,8 @@
 		isProcessing = true;
 		progress = 0;
 		etaSeconds = 0;
-		progressText = 'Preparando las canciones…';
-		transferError = '';
+		progressText = localized('progressPreparing');
+		transferError = null;
 		transferResult = previous;
 
 		try {
@@ -185,9 +192,7 @@
 				run = { ...plan, strict: forceStrictOrder, confirmed: 0, pending: plan.tracks };
 			}
 
-			progressText = run.strict
-				? 'Enviando las canciones una a una…'
-				: 'Enviando a Canciones que te gustan…';
+			progressText = run.strict ? localized('progressStrict') : localized('progressBatch');
 			const result = await sendPreparedTracks(
 				run.pending,
 				run.strict,
@@ -195,7 +200,11 @@
 				({ attempted, total, eta }) => {
 					progress = Math.round((attempted / total) * 100);
 					etaSeconds = eta;
-					if (run.strict) progressText = `Procesadas ${attempted} de ${total} canciones…`;
+					if (run.strict)
+						progressText = {
+							es: messages.es.processed(attempted, total),
+							en: messages.en.processed(attempted, total)
+						};
 				}
 			);
 			transferResult = {
@@ -205,17 +214,11 @@
 			};
 			if (result.interruption) {
 				needsLogin = isSessionExpired(result.interruption);
-				transferError = spotifyErrorMessage(
-					result.interruption,
-					'El envío se interrumpió. Reintenta las canciones pendientes.'
-				);
+				transferError = spotifyErrorMessage(result.interruption, localized('interruption'));
 			}
 		} catch (error) {
 			needsLogin = isSessionExpired(error);
-			transferError = spotifyErrorMessage(
-				error,
-				'No se pudo completar el envío. Inténtalo de nuevo.'
-			);
+			transferError = spotifyErrorMessage(error, localized('transferError'));
 		} finally {
 			isProcessing = false;
 			await tick();
@@ -236,11 +239,8 @@
 </script>
 
 <svelte:head>
-	<title>TimeSortify | Tu discoteca de Spotify</title>
-	<meta
-		name="description"
-		content="Reúne tus playlists de Spotify, ordena sus canciones y envía una sola copia de cada una a Canciones que te gustan."
-	/>
+	<title>{t.pageTitle}</title>
+	<meta name="description" content={t.pageDescription} />
 </svelte:head>
 
 <main class="discoteca">
@@ -248,38 +248,39 @@
 		<header class="imprint">
 			<span class="discoteca-brand">TimeSortify</span>
 			{#if profile}
-				<span
-					>{profile.display_name
-						? `Colección de ${profile.display_name}`
-						: 'Tu colección de Spotify'}</span
+				<span class="profile-name"
+					>{profile.display_name ? t.collection(profile.display_name) : t.spotifyCollection}</span
 				>
 			{/if}
+			<LanguageSelect />
 		</header>
 
 		{#if profile}
 			<div class="opening">
-				<h1>Tu discoteca.</h1>
-				<p>Elige las portadas que quieras reunir en Canciones que te gustan.</p>
+				<h1>{t.libraryTitle}</h1>
+				<p>{t.libraryIntro}</p>
 			</div>
 
-			{#if connectionError}<p class="catalog-message" role="alert">{connectionError}</p>{/if}
+			{#if connectionError}<p class="catalog-message" role="alert">
+					{connectionError[$locale]}
+				</p>{/if}
 			{#if playlistStatus === 'loading'}
-				<p class="catalog-message" role="status">Cargando tus playlists…</p>
+				<p class="catalog-message" role="status">{t.loadingPlaylists}</p>
 			{:else if playlistStatus === 'error'}
 				<div class="catalog-message">
-					<p role="alert">{playlistError}</p>
+					<p role="alert">{playlistError?.[$locale]}</p>
 					<button
 						class="discoteca-action"
 						type="button"
 						disabled={loginPending}
 						on:click={needsLogin ? login : loadPlaylists}
-						>{needsLogin ? 'Conectar con Spotify' : 'Volver a cargar'}</button
+						>{needsLogin ? t.connect : t.reloadPlaylists}</button
 					>
 				</div>
 			{:else if !userPlaylists.length}
-				<p class="catalog-message">Las playlists que crees en Spotify aparecerán aquí.</p>
+				<p class="catalog-message">{t.emptyCatalog}</p>
 			{:else}
-				<ul class="records" aria-label="Tus playlists" bind:this={playlistList}>
+				<ul class="records" aria-label={t.playlists} bind:this={playlistList}>
 					{#each userPlaylists as playlist (playlist.id)}
 						<li>
 							<PlaylistCard
@@ -295,21 +296,20 @@
 		{:else}
 			<div class="record-welcome">
 				<div>
-					<h1>Tu discoteca.</h1>
-					<p>
-						Ordena por fecha las canciones de tus playlists y envía una sola copia de cada una a
-						Canciones que te gustan.
-					</p>
-					{#if connectionError}<p class="catalog-message" role="alert">{connectionError}</p>{/if}
+					<h1>{t.libraryTitle}</h1>
+					<p>{t.guestIntro}</p>
+					{#if connectionError}<p class="catalog-message" role="alert">
+							{connectionError[$locale]}
+						</p>{/if}
 					{#if restoringSession}
-						<p class="catalog-message" role="status">Comprobando la sesión…</p>
+						<p class="catalog-message" role="status">{t.checkingSession}</p>
 					{:else}
 						<button
 							type="button"
 							class="discoteca-action"
 							disabled={loginPending}
 							on:click={retrySession ? restoreSession : login}
-							>{retrySession ? 'Volver a comprobar la sesión' : 'Conectar con Spotify'}</button
+							>{retrySession ? t.retrySession : t.connect}</button
 						>
 					{/if}
 				</div>
@@ -322,29 +322,24 @@
 	</div>
 
 	{#if profile && playlistStatus === 'ready' && userPlaylists.length}
-		<aside class="shelf" aria-label="Bandeja de selección">
+		<aside class="shelf" aria-label={t.selectionTray}>
 			<div class="shelf-content">
 				<div class="selection">
 					<p aria-live="polite">
-						<strong
-							>{selectedPlaylists.size}
-							{selectedPlaylists.size === 1 ? 'playlist' : 'playlists'}</strong
-						>
+						<strong>{t.selectionCount(selectedPlaylists.size)}</strong>
 						{#if shelfStatus && !drawerOpen}<span>{shelfStatus}</span>
-						{:else if sourceTrackCount !== null}<span
-								>{sourceTrackCount} {sourceTrackCount === 1 ? 'pista' : 'pistas'} en origen</span
-							>{/if}
+						{:else if sourceTrackCount !== null}<span>{t.sourceCount(sourceTrackCount)}</span>{/if}
 					</p>
 					{#if selectedSources.length}
-						<ul class="remove-records" aria-label="Playlists seleccionadas">
+						<ul class="remove-records" aria-label={t.pickedPlaylists}>
 							{#each selectedSources as playlist (playlist.id)}
 								<li>
 									<button
 										class="remove"
 										type="button"
 										disabled={isProcessing}
-										aria-label={'Quitar ' + playlist.name}
-										title={'Quitar ' + playlist.name}
+										aria-label={t.remove(playlist.name)}
+										title={t.remove(playlist.name)}
 										on:click={() => togglePlaylist(playlist.id)}
 									>
 										{#if playlist.coverUrl}
@@ -368,7 +363,7 @@
 				<div class="shelf-actions">
 					{#if selectedPlaylists.size > 1}
 						<button class="clear" type="button" on:click={clearSelection} disabled={isProcessing}
-							>Vaciar</button
+							>{t.clear}</button
 						>
 					{/if}
 					<button
@@ -379,10 +374,10 @@
 						disabled={!selectedPlaylists.size && !transferResult && !transferError}
 					>
 						{isProcessing
-							? 'Ver progreso'
+							? t.viewProgress
 							: transferResult || transferError
-								? 'Envío y resultado'
-								: 'Preparar envío'}
+								? t.viewResult
+								: t.prepare}
 					</button>
 				</div>
 			</div>
@@ -393,51 +388,43 @@
 				<header class="drawer-head">
 					<span class="discoteca-brand">TimeSortify</span>
 					<form method="dialog">
-						<button type="submit" class="close" aria-label="Cerrar panel de envío">×</button>
+						<button type="submit" class="close" aria-label={t.closePanel}>×</button>
 					</form>
 				</header>
 
-				<h2 id="drawer-title">Prepara el envío.</h2>
-				<p class="drawer-destination">Destino · Canciones que te gustan</p>
+				<h2 id="drawer-title">{t.panelTitle}</h2>
+				<p class="drawer-destination">{t.destination}</p>
 
 				<fieldset class="jacket-options" disabled={isProcessing}>
 					<fieldset>
-						<legend>Orden por fecha de incorporación</legend>
-						<label
-							><input type="radio" value="asc" bind:group={orderBy} /> Más antiguas primero</label
-						>
-						<label
-							><input type="radio" value="desc" bind:group={orderBy} /> Más recientes primero</label
-						>
+						<legend>{t.dateOrder}</legend>
+						<label><input type="radio" value="asc" bind:group={orderBy} /> {t.oldestFirst}</label>
+						<label><input type="radio" value="desc" bind:group={orderBy} /> {t.newestFirst}</label>
 					</fieldset>
 					<fieldset>
-						<legend>Si una canción se repite, conserva</legend>
+						<legend>{t.duplicateChoice}</legend>
 						<label
-							><input type="radio" value="recent" bind:group={duplicateStrategy} /> La fecha más reciente</label
+							><input type="radio" value="recent" bind:group={duplicateStrategy} />
+							{t.newestDate}</label
 						>
 						<label
-							><input type="radio" value="oldest" bind:group={duplicateStrategy} /> La fecha más antigua</label
+							><input type="radio" value="oldest" bind:group={duplicateStrategy} />
+							{t.oldestDate}</label
 						>
 					</fieldset>
 					<label class="strict-rule">
 						<input type="checkbox" bind:checked={forceStrictOrder} aria-describedby="strict-help" />
-						<strong>Orden estricto</strong>
+						<strong>{t.strictOrder}</strong>
 					</label>
-					<p class="help" id="strict-help">
-						Envía una canción a la vez. Tarda más y Spotify aún puede alterar el orden.
-					</p>
+					<p class="help" id="strict-help">{t.strictHelp}</p>
 				</fieldset>
 
 				<div class="receipt">
 					<p>
-						{selectedPlaylists.size === 1
-							? '1 playlist seleccionada'
-							: selectedPlaylists.size
-								? `${selectedPlaylists.size} playlists seleccionadas`
-								: 'Selecciona al menos una playlist en la discoteca.'}
+						{selectedPlaylists.size ? t.selectedCount(selectedPlaylists.size) : t.selectionPrompt}
 					</p>
 					{#if transferError && !isProcessing}
-						<p class="send-error" role="alert"><strong>{transferError}</strong></p>
+						<p class="send-error" role="alert"><strong>{transferError[$locale]}</strong></p>
 					{/if}
 					<button
 						class="discoteca-action"
@@ -447,18 +434,14 @@
 						aria-disabled={isProcessing}
 						disabled={needsLogin || (!selectedPlaylists.size && !pendingCount)}
 					>
-						{isProcessing
-							? 'Enviando…'
-							: pendingCount
-								? 'Reintentar pendientes'
-								: 'Enviar a Canciones que te gustan'}
+						{isProcessing ? t.sending : pendingCount ? t.retryPending : t.send}
 					</button>
 
 					{#if isProcessing || transferError || transferResult}
-						<section class="transfer-status" aria-label="Estado del envío">
+						<section class="transfer-status" aria-label={t.transferStatus}>
 							{#if isProcessing}
-								<p role="status"><strong>{progressText}</strong></p>
-								<progress max="100" value={progress || undefined} aria-label="Progreso del envío"
+								<p role="status"><strong>{progressText?.[$locale]}</strong></p>
+								<progress max="100" value={progress || undefined} aria-label={t.transferProgress}
 								></progress>
 								{#if progress > 0}
 									<p class="progress-label">
@@ -473,17 +456,14 @@
 									<p role="status">
 										<strong
 											>{pending
-												? 'Envío sin completar'
+												? t.incomplete
 												: transferResult.tracks.length
-													? 'Envío finalizado'
-													: 'No hay canciones disponibles para enviar'}</strong
+													? t.completed
+													: t.noSendableSongs}</strong
 										><br />
-										{transferResult.confirmed}
-										{transferResult.confirmed === 1 ? 'confirmada' : 'confirmadas'} · {pending}
-										{pending === 1 ? 'pendiente' : 'pendientes'} · {transferResult.duplicates}
-										{transferResult.duplicates === 1
-											? 'repetición omitida'
-											: 'repeticiones omitidas'}
+										{t.confirmed(transferResult.confirmed)} · {t.pending(pending)} · {t.duplicates(
+											transferResult.duplicates
+										)}
 									</p>
 								{/if}
 								{#if needsLogin}
@@ -491,35 +471,33 @@
 										class="discoteca-action"
 										type="button"
 										disabled={loginPending}
-										on:click={login}>Conectar con Spotify</button
+										on:click={login}>{t.connect}</button
 									>
-									{#if connectionError}<p class="send-error" role="alert">{connectionError}</p>{/if}
+									{#if connectionError}<p class="send-error" role="alert">
+											{connectionError[$locale]}
+										</p>{/if}
 								{:else if transferResult?.pending.length}
 									<button class="clear" type="button" on:click={prepareAnotherTransfer}
-										>Preparar otro envío</button
+										>{t.prepareAnother}</button
 									>
 								{/if}
 							{/if}
 
 							{#if transferResult?.unavailable}
 								<p>
-									{transferResult.unavailable}
-									{transferResult.unavailable === 1
-										? 'elemento no disponible o incompatible'
-										: 'elementos no disponibles o incompatibles'}
+									{t.unavailable(transferResult.unavailable)}
 								</p>
 							{/if}
 							{#if transferResult?.local.length}
 								<details>
-									<summary
-										>{transferResult.local.length}
-										{transferResult.local.length === 1
-											? 'archivo local omitido'
-											: 'archivos locales omitidos'}</summary
-									>
+									<summary>{t.local(transferResult.local.length)}</summary>
 									<ul class="result-list">
 										{#each transferResult.local as track}
-											<li><strong>{track.name}</strong><span>{track.artists.join(', ')}</span></li>
+											<li>
+												<strong>{track.name || t.unknownTrack}</strong><span
+													>{track.artists.join(', ')}</span
+												>
+											</li>
 										{/each}
 									</ul>
 								</details>
@@ -527,11 +505,11 @@
 
 							{#if transferResult?.tracks.length}
 								<details>
-									<summary>Ver orden de envío</summary>
+									<summary>{t.viewOrder}</summary>
 									<ol class="result-list">
 										{#each transferResult.tracks as track (track.id)}
 											<li>
-												<strong>{track.name}</strong>
+												<strong>{track.name || t.unknownTrack}</strong>
 												{#if track.artists?.length}<span>{track.artists.join(', ')}</span>{/if}
 												{#if track.addedAt}<time datetime={track.addedAt}
 														>{dateFormat.format(new Date(track.addedAt))}</time
@@ -579,7 +557,8 @@
 		font-weight: 600;
 	}
 
-	.imprint > span:last-child:not(.discoteca-brand) {
+	.profile-name {
+		margin-inline-start: auto;
 		overflow-wrap: anywhere;
 		text-align: right;
 	}
@@ -888,11 +867,45 @@
 	}
 
 	progress {
+		appearance: none;
 		display: block;
 		width: 100%;
-		height: 0.55rem;
-		margin-block: 0.55rem 0.25rem;
-		accent-color: var(--discoteca-accent);
+		height: 0.5rem;
+		margin-block: 0.7rem 0.35rem;
+		overflow: hidden;
+		border: 0;
+		border-radius: 999px;
+		background: var(--discoteca-selection);
+	}
+
+	progress::-webkit-progress-bar {
+		background: transparent;
+	}
+
+	progress::-webkit-progress-value {
+		border-radius: inherit;
+		background: var(--discoteca-accent);
+	}
+
+	progress::-moz-progress-bar {
+		border-radius: inherit;
+		background: var(--discoteca-accent);
+	}
+
+	progress:indeterminate {
+		background: repeating-linear-gradient(
+			135deg,
+			var(--discoteca-selection) 0 0.4rem,
+			var(--discoteca-line) 0.4rem 0.8rem
+		);
+	}
+
+	progress:indeterminate::-webkit-progress-value {
+		background: transparent;
+	}
+
+	progress:indeterminate::-moz-progress-bar {
+		background: transparent;
 	}
 
 	.progress-label {
@@ -979,7 +992,16 @@
 
 	@media (max-width: 39rem) {
 		.imprint {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto;
 			min-height: 3.55rem;
+			padding-block: 0.4rem;
+		}
+		.profile-name {
+			grid-column: 1 / -1;
+			grid-row: 2;
+			margin-inline-start: 0;
+			text-align: start;
 		}
 		.records {
 			grid-template-columns: repeat(2, minmax(0, 1fr));
