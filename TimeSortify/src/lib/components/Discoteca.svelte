@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
+	import { base } from '$app/paths';
 	import {
 		clearLegacySpotifyStorage,
 		createSpotifyAuthorizationUrl,
@@ -300,7 +301,7 @@
 							{#if isProcessing}
 								<button class="clear" type="button" disabled>{t.demoExit}</button>
 							{:else}
-								<a class="clear" href="/">{t.demoExit}</a>
+								<a class="clear" href={`${base}/`}>{t.demoExit}</a>
 							{/if}
 						</div>
 					</div>
@@ -369,8 +370,10 @@
 							on:click={retrySession ? restoreSession : login}
 							>{retrySession ? t.retrySession : t.connect}</button
 						>
-						<a class="discoteca-action demo-link" href="/demo" data-sveltekit-preload-data="off"
-							>{t.demoTry}</a
+						<a
+							class="discoteca-action demo-link"
+							href={`${base}/demo${import.meta.env.VITE_PAGES_BUILD === 'true' ? '/' : ''}`}
+							data-sveltekit-preload-data="off">{t.demoTry}</a
 						>
 					</div>
 				</div>

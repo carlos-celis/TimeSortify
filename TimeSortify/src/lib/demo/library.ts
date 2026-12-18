@@ -6,7 +6,7 @@ export interface DemoLibrary extends MusicLibrary {
 	reset(): void;
 }
 
-export function createDemoLibrary(): DemoLibrary {
+export function createDemoLibrary(basePath = ''): DemoLibrary {
 	const liked = new Map<string, PlaylistEntry>();
 
 	return {
@@ -14,7 +14,10 @@ export function createDemoLibrary(): DemoLibrary {
 			return { ...demoProfile };
 		},
 		async getAllUserPlaylists() {
-			return [...demoPlaylists.values()].map(({ details }) => ({ ...details }));
+			return [...demoPlaylists.values()].map(({ details }) => ({
+				...details,
+				coverUrl: details.coverUrl && `${basePath}${details.coverUrl}`
+			}));
 		},
 		async getAllPlaylistTracks(id) {
 			const playlist = demoPlaylists.get(id);

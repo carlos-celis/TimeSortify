@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { base } from '$app/paths';
 	import { completeSpotifyAuthorization, spotifyErrorMessage } from '$lib/auth/spotify';
 	import type { LocalizedText } from '$lib/locale';
 	import { useLocale } from '$lib/locale-context';
@@ -20,7 +21,7 @@
 			window.history.replaceState(window.history.state, '', window.location.pathname);
 			if (!data.spotify.config) return;
 			await completeSpotifyAuthorization(params, data.spotify.config);
-			window.location.replace('/');
+			window.location.replace(`${base}/`);
 		} catch (cause) {
 			error = spotifyErrorMessage(cause, localized('callbackError'));
 		}
@@ -36,7 +37,7 @@
 	{#if data.spotify.error || error}
 		<h1>{t.callbackFailed}</h1>
 		<p role="alert">{data.spotify.error ? t[data.spotify.error] : error?.[$locale]}</p>
-		<a class="discoteca-action" href="/">{t.backHome}</a>
+		<a class="discoteca-action" href={`${base}/`}>{t.backHome}</a>
 	{:else}
 		<h1>{t.callbackConnection}</h1>
 		<p role="status">{t.callbackOpening}</p>

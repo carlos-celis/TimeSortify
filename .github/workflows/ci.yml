@@ -60,6 +60,11 @@ jobs:
           CI_ARTIFACT_DIR: ${{ runner.temp }}/timesortify-ci
         run: npm run test:e2e 2>&1 | tee "$CI_ARTIFACT_DIR/e2e.log"
 
+      - name: Test the static GitHub Pages build
+        env:
+          CI_ARTIFACT_DIR: ${{ runner.temp }}/timesortify-ci
+        run: npm run test:pages 2>&1 | tee "$CI_ARTIFACT_DIR/pages.log"
+
       - name: Upload test logs and browser failure diagnostics
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -68,3 +73,84 @@ jobs:
           path: ${{ runner.temp }}/timesortify-ci
           if-no-files-found: ignore
           retention-days: 7
+
+  pages-build:
+    name: Build GitHub Pages
+    needs: checks
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: read
+    defaults:
+      run:
+        working-directory: TimeSortify
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Configure GitHub Pages
+        id: pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - name: Set up Node.js and the npm cache
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: TimeSortify/package-lock.json
+
+      - name: Install dependencies from the lockfile
+        run: npm ci
+
+      - name: Build the production site
+        env:
+          VITE_PAGES_BUILD: "true"
+          PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}
+          PAGES_ORIGIN: ${{ steps.pages.outputs.origin }}
+          SPOTIFY_CLIENT_ID: ${{ vars.SPOTIFY_CLIENT_ID }}
+          SPOTIFY_REDIRECT_URI: ${{ vars.SPOTIFY_REDIRECT_URI }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { readSpotifyConfig } from './src/lib/auth/spotify-config.ts';
+
+          const { SPOTIFY_CLIENT_ID, SPOTIFY_REDIRECT_URI, PAGES_BASE_PATH, PAGES_ORIGIN } = process.env;
+          if (!SPOTIFY_CLIENT_ID && !SPOTIFY_REDIRECT_URI) {
+            console.log('Spotify is unconfigured. The demo will be available.');
+          } else {
+            const callbackPath = PAGES_BASE_PATH + '/callback/';
+            const { config, error } = readSpotifyConfig(process.env, callbackPath);
+            if (error || config.redirectUri !== PAGES_ORIGIN + callbackPath) {
+              throw new Error('Set SPOTIFY_CLIENT_ID and SPOTIFY_REDIRECT_URI to valid values. Expected callback: ' + PAGES_ORIGIN + callbackPath);
+            }
+          }
+          NODE
+          npm run build
+
+      - name: Upload the static site
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: TimeSortify/build
+
+  deploy:
+    name: Deploy GitHub Pages
+    needs: pages-build
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy the Pages artifact
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

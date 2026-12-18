@@ -2,6 +2,7 @@
 	import { isLocale, localeCookie } from '$lib/locale';
 	import { useLocale } from '$lib/locale-context';
 	import { messages } from '$lib/messages';
+	import { base } from '$app/paths';
 
 	const locale = useLocale();
 
@@ -11,7 +12,7 @@
 		locale.set(choice);
 		document.documentElement.lang = choice;
 		const secure = window.location.protocol === 'https:' ? '; Secure' : '';
-		document.cookie = `${localeCookie}=${choice}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`;
+		document.cookie = `${localeCookie}=${choice}; Path=${base}/; Max-Age=31536000; SameSite=Lax${secure}`;
 	}
 </script>
 

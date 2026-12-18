@@ -113,6 +113,27 @@ test('deployment configuration reports missing or invalid variables and accepts 
 	}
 });
 
+test('Pages configuration requires the exact repository callback path and trailing slash', () => {
+	const path = '/TimeSortify/callback/';
+	const redirect = 'https://carlos-celis.github.io' + path;
+	const env = { SPOTIFY_CLIENT_ID: 'pagesTestClient' };
+	assert.deepEqual(readSpotifyConfig({ ...env, SPOTIFY_REDIRECT_URI: redirect }, path), {
+		config: { clientId: env.SPOTIFY_CLIENT_ID, redirectUri: redirect },
+		error: null
+	});
+	for (const invalid of [
+		redirect.slice(0, -1),
+		'https://carlos-celis.github.io/callback/',
+		'https://carlos-celis.github.io/Other/callback/',
+		redirect + '?code=value'
+	]) {
+		assert.equal(
+			readSpotifyConfig({ ...env, SPOTIFY_REDIRECT_URI: invalid }, path).error,
+			'spotifyRedirectUriInvalid'
+		);
+	}
+});
+
 test('a second deployment uses its own Client ID and redirect and rejects another origin', async () => {
 	await assert.rejects(createSpotifyAuthorizationUrl(productionConfig, origin), /origen/);
 	const { url, params } = await start(productionConfig);

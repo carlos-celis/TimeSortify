@@ -96,7 +96,7 @@ const es = {
 	spotifyRedirectUriRequired:
 		'Falta SPOTIFY_REDIRECT_URI. Configura la URI de redirección completa.',
 	spotifyRedirectUriInvalid:
-		'SPOTIFY_REDIRECT_URI debe terminar en /callback y usar HTTPS o una IP de loopback con puerto. Spotify no admite localhost.',
+		'SPOTIFY_REDIRECT_URI debe coincidir con la ruta del callback de TimeSortify y usar HTTPS o una IP de loopback con puerto. Spotify no admite localhost.',
 	interruption: 'El envío se interrumpió. Reintenta las canciones pendientes.',
 	transferError: 'No se pudo completar el envío. Inténtalo de nuevo.',
 	callbackTitle: 'Conectando con Spotify | TimeSortify',
@@ -197,7 +197,7 @@ const en: typeof es = {
 		'SPOTIFY_CLIENT_ID is invalid. Copy your Client ID from the Spotify Developer Dashboard.',
 	spotifyRedirectUriRequired: 'SPOTIFY_REDIRECT_URI is missing. Set it to the full redirect URI.',
 	spotifyRedirectUriInvalid:
-		'SPOTIFY_REDIRECT_URI must end in /callback and use HTTPS or a loopback IP with a port. Spotify does not accept localhost.',
+		'SPOTIFY_REDIRECT_URI must match the TimeSortify callback path and use HTTPS or a loopback IP with a port. Spotify does not accept localhost.',
 	interruption: 'The transfer was interrupted. Retry the pending tracks.',
 	transferError: 'Could not complete the transfer. Try again.',
 	callbackTitle: 'Connecting to Spotify | TimeSortify',

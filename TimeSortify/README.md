@@ -42,7 +42,7 @@ Run the remaining commands from the directory containing `package.json`.
 3. Accept Spotify's terms and guidelines, save the application, and copy the **Client ID** from its overview.
 4. For production, add the callback for your final HTTPS domain, such as `https://timesortify.example.com/callback`. You can register both callbacks on one Spotify application or use separate applications for development and production.
 
-The production URI must match the Dashboard entry exactly, including its scheme, host, optional port, and `/callback` path. For HTTP development, Spotify accepts an explicit loopback IP (`127.0.0.1` or `[::1]`) with a port. Spotify rejects `localhost`. Spotify allows the port to vary in PKCE requests for a registered loopback host and path. TimeSortify's configured URI must still use the port you actually open because the PKCE verifier is stored in that browser origin. [Creating a Spotify app](https://developer.spotify.com/personal/documentation/web-api/concepts/apps) · [Spotify redirect rules](https://developer.spotify.com/personal/documentation/web-api/concepts/redirect_uri).
+The production URI must match the Dashboard entry exactly, including its scheme, host, optional port, callback path, and trailing slash. For HTTP development, Spotify accepts an explicit loopback IP (`127.0.0.1` or `[::1]`) with a port. Spotify rejects `localhost`. Spotify allows the port to vary in PKCE requests for a registered loopback host and path. TimeSortify's configured URI must still use the port you actually open because the PKCE verifier is stored in that browser origin. [Creating a Spotify app](https://developer.spotify.com/personal/documentation/web-api/concepts/apps) · [Spotify redirect rules](https://developer.spotify.com/personal/documentation/web-api/concepts/redirect_uri).
 
 ### 3. Configure your local environment
 
@@ -95,9 +95,47 @@ For a standalone Node deployment, run `npm install -D @sveltejs/adapter-node@5` 
 
 [Spotify authorization](https://developer.spotify.com/personal/documentation/web-api/concepts/authorization) · [Redirect troubleshooting](https://developer.spotify.com/personal/documentation/web-api/concepts/redirect_uri) · [Personal quotas and rate limits](https://developer.spotify.com/personal/documentation/web-api/concepts/rate-limits-personal).
 
+## Deploy to GitHub Pages
+
+The expected production site is [TimeSortify](https://carlos-celis.github.io/TimeSortify/). Its demo is available at `https://carlos-celis.github.io/TimeSortify/demo/`, and its registered Spotify callback must be `https://carlos-celis.github.io/TimeSortify/callback/` with the final slash.
+
+### Configure GitHub and Spotify
+
+1. Open the [repository's Pages settings](https://github.com/carlos-celis/TimeSortify/settings/pages). Under **Build and deployment**, choose **GitHub Actions** as the source. Confirm **Enforce HTTPS** is enabled when available.
+2. In the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), open your registered application, edit its settings and add `https://carlos-celis.github.io/TimeSortify/callback/` under **Redirect URIs**. Keep the local callback if you use the same application for development. Copy the Client ID and save the settings.
+3. In [Settings → Secrets and variables → Actions → Variables](https://github.com/carlos-celis/TimeSortify/settings/variables/actions), create the following **repository variables** with **New repository variable**.
+
+   | Name                   | Value                                                  |
+   | ---------------------- | ------------------------------------------------------ |
+   | `SPOTIFY_CLIENT_ID`    | The public Client ID from your Spotify app             |
+   | `SPOTIFY_REDIRECT_URI` | `https://carlos-celis.github.io/TimeSortify/callback/` |
+
+   Leave both variables unset for a demo-only deployment. When either variable is supplied, the build job checks both and verifies that the callback matches the Pages site's origin and path. Changes to these variables require a new build. Never put a Client Secret in a Pages build.
+
+4. Publish the workflow to `main` and open [Actions → CI](https://github.com/carlos-celis/TimeSortify/actions/workflows/ci.yml). You can also select **Run workflow** on `main` after the workflow is published. The workflow first runs all checks, then builds and publishes the static artifact to the `github-pages` environment.
+5. In **Settings → Environments → github-pages**, verify that only `main` can deploy, and review any deployment approval rules. When the deployment succeeds, visit the URL shown in the run.
+
+GitHub Pages hosts the public demo independently of Spotify. Real OAuth remains subject to the Personal tier's user allowlist and the API restrictions described above. A public Spotify integration requires the appropriate Spotify approval.
+
+### Static hosting and local preview
+
+GitHub Pages serves static files. The Pages build selects SvelteKit's static adapter and sets `kit.paths.base` from the Pages metadata. For this repository the base is `/TimeSortify`. It generates directory indexes for the homepage, demo, and OAuth callback so direct navigation and reloads work without server rewrites. The browser handles language selection, session restoration, and the PKCE flow, while the public Client ID and callback are embedded at build time. The normal development and self-hosted SSR builds continue using the server adapter and runtime configuration. [SvelteKit static hosting](https://svelte.dev/docs/kit/adapter-static) · [GitHub Pages custom workflows](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages).
+
+To inspect a demo-only Pages build locally, run the following commands from the package directory (POSIX shell).
+
+```sh
+npm ci
+VITE_PAGES_BUILD=true PAGES_BASE_PATH=/TimeSortify SPOTIFY_CLIENT_ID= SPOTIFY_REDIRECT_URI= npm run build
+VITE_PAGES_BUILD=true PAGES_BASE_PATH=/TimeSortify npm run preview -- --host 127.0.0.1
+```
+
+Open `http://127.0.0.1:4173/TimeSortify/` and `http://127.0.0.1:4173/TimeSortify/demo/`. The publishable output is the `build/` directory. `npm run test:pages` additionally serves that output as plain static files and verifies reloads, assets, demo behavior and a mocked OAuth callback under the repository path.
+
+For a fork or custom domain, use its own Pages URL and register the matching HTTPS callback. The workflow automatically uses the base path reported by Pages. Static hosting cannot read private environment variables at request time or send SSR security headers. PKCE tokens remain in the browser's tab session, and SvelteKit includes its prerender-compatible content security policy as HTML metadata.
+
 ## Continuous integration
 
-The [CI workflow](../.github/workflows/ci.yml) runs on pushes to `main`, pull requests targeting `main`, and manual runs. It uses Node.js 24 on Ubuntu 24.04, installs dependencies from `package-lock.json`, and runs the Prettier formatting check, Svelte and TypeScript checks, unit and integration tests, the production build, and Chromium end-to-end tests.
+The [CI workflow](../.github/workflows/ci.yml) runs on pushes to `main`, pull requests targeting `main`, and manual runs. It uses Node.js 24 on Ubuntu 24.04, installs dependencies from `package-lock.json`, and runs formatting, type checks, unit and integration tests, the normal production build, Chromium end-to-end tests, and static Pages browser tests. Only successful main-branch pushes and manual runs on `main` can proceed to the separate Pages build and deployment jobs. PR runs have read-only permissions.
 
 From the repository root, use Node.js 24 and run the same checks locally.
 
@@ -109,6 +147,7 @@ npm run check
 npm test
 npx --no-install playwright install --with-deps chromium
 npm run test:e2e
+npm run test:pages
 ```
 
 On macOS, use `npx --no-install playwright install chromium` to install the browser. `npm run test:e2e` builds the app before starting a loopback preview. The suites use mock Spotify responses and run without Spotify credentials or a local `.env` file. To use an existing Chromium installation, set `QA_CHROMIUM_PATH` to its executable.
