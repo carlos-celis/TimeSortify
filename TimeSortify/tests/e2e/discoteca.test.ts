@@ -412,7 +412,7 @@ test('partial strict transfer keeps keyboard focus and retries only pending trac
 		assert.equal(await dialog.getByRole('button', { name: sendLabel }).count(), 0);
 		await page.keyboard.press('Escape');
 		const shelf = page.getByRole('complementary');
-		assert.match(await shelf.innerText(), /Envío sin completar/);
+		await shelf.getByText('Envío sin completar', { exact: true }).waitFor();
 		const trigger = shelf.getByRole('button', { name: 'Envío y resultado' });
 		assert.equal(await trigger.evaluate((button) => button === document.activeElement), true);
 		await trigger.click();
