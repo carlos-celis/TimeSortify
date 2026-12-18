@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
 import { after, before, test } from 'node:test';
 import { chromium, type Browser, type Page } from 'playwright';
 import { preview, type PreviewServer } from 'vite';
@@ -7,6 +9,7 @@ import { preview, type PreviewServer } from 'vite';
 let server: PreviewServer;
 let browser: Browser;
 let origin: string;
+const clientId = 'mockBrowserClient';
 const sendLabel = 'Enviar a Canciones que te gustan';
 const portraitCover = 'https://covers.example.test/portrait.svg';
 const entry = (id: string, day = '01') => ({
@@ -18,10 +21,18 @@ type ResponseMode = number | 'offline';
 const sample = [entry('A', '02'), entry('B', '01'), entry('B', '03')];
 
 before(async () => {
-	server = await preview({ preview: { host: '127.0.0.1', port: 0 } });
-	const address = server.httpServer.address();
+	const host = '127.0.0.1';
+	const probe = createServer().listen(0, host);
+	await once(probe, 'listening');
+	const address = probe.address();
 	assert.ok(address && typeof address === 'object');
+	await new Promise<void>((resolve, reject) =>
+		probe.close((error) => (error ? reject(error) : resolve()))
+	);
 	origin = `http://127.0.0.1:${address.port}`;
+	process.env.SPOTIFY_CLIENT_ID = clientId;
+	process.env.SPOTIFY_REDIRECT_URI = origin + '/callback';
+	server = await preview({ preview: { host, port: address.port, strictPort: true } });
 	browser = await chromium.launch({ executablePath: process.env.QA_CHROMIUM_PATH });
 });
 
@@ -51,11 +62,12 @@ async function mockSpotify(
 	let authorization: URLSearchParams;
 	if (options.signedIn !== false) {
 		await page.addInitScript(
-			({ expired }) => {
+			({ clientId, expired }) => {
 				if (!sessionStorage.getItem('timesortify.spotify.session')) {
 					sessionStorage.setItem(
 						'timesortify.spotify.session',
 						JSON.stringify({
+							clientId,
 							accessToken: 'mock-initial',
 							refreshToken: 'mock-refresh',
 							expiresAt: Date.now() + (expired ? -1 : 3600000)
@@ -63,7 +75,7 @@ async function mockSpotify(
 					);
 				}
 			},
-			{ expired: options.expired }
+			{ clientId, expired: options.expired }
 		);
 	}
 	await page.route('**/*', async (route) => {
@@ -90,14 +102,18 @@ async function mockSpotify(
 		if (url.origin === 'https://accounts.spotify.com' && url.pathname === '/authorize') {
 			authorization = url.searchParams;
 			assert.equal(authorization.get('redirect_uri'), origin + '/callback');
+			assert.equal(authorization.get('client_id'), clientId);
 			const params = new URLSearchParams({ state: authorization.get('state')! });
 			params.set(options.deny ? 'error' : 'code', options.deny ? 'access_denied' : 'sample-code');
 			return route.fulfill({ status: 302, headers: { location: `${origin}/callback?${params}` } });
 		}
 		if (url.origin === 'https://accounts.spotify.com' && url.pathname === '/api/token') {
 			const form = new URLSearchParams(request.postData() ?? '');
+			assert.equal(form.get('client_id'), clientId);
+			assert.equal(form.has('client_secret'), false);
 			if (form.get('grant_type') === 'authorization_code') {
 				exchanges.login++;
+				assert.equal(form.get('redirect_uri'), origin + '/callback');
 				const verifier = form.get('code_verifier')!;
 				assert.equal(
 					createHash('sha256').update(verifier).digest('base64url'),

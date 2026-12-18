@@ -1,0 +1,4 @@
+# Local and deployment environment files
+.env
+.env.*
+!.env.example

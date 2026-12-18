@@ -29,6 +29,9 @@
 		type DuplicateStrategy,
 		type Order
 	} from '$lib/transfer';
+	import type { PageData } from './$types';
+
+	export let data: PageData;
 
 	const locale = useLocale();
 	$: t = messages[$locale];
@@ -139,7 +142,8 @@
 		retrySession = false;
 		try {
 			clearLegacySpotifyStorage();
-			if (!hasSpotifySession()) return;
+			const config = data.spotify.config;
+			if (!config || !hasSpotifySession(config.clientId)) return;
 			retrySession = true;
 			profile = await getUserProfile();
 			await loadPlaylists();
@@ -156,14 +160,15 @@
 	});
 
 	async function login() {
-		if (loginPending) return;
+		const config = data.spotify.config;
+		if (loginPending || !config) return;
 		loginPending = true;
 		connectionError = null;
 		try {
-			const authorization = await createSpotifyAuthorizationUrl(window.location.origin);
+			const authorization = await createSpotifyAuthorizationUrl(config, window.location.origin);
 			window.location.assign(authorization.href);
-		} catch {
-			connectionError = localized('loginError');
+		} catch (error) {
+			connectionError = spotifyErrorMessage(error, localized('loginError'));
 			loginPending = false;
 		}
 	}
@@ -298,10 +303,14 @@
 				<div>
 					<h1>{t.libraryTitle}</h1>
 					<p>{t.guestIntro}</p>
-					{#if connectionError}<p class="catalog-message" role="alert">
+					{#if data.spotify.error}
+						<p class="catalog-message" role="alert">{t[data.spotify.error]}</p>
+					{:else if connectionError}<p class="catalog-message" role="alert">
 							{connectionError[$locale]}
 						</p>{/if}
-					{#if restoringSession}
+					{#if data.spotify.error}
+						<button type="button" class="discoteca-action" disabled>{t.connect}</button>
+					{:else if restoringSession}
 						<p class="catalog-message" role="status">{t.checkingSession}</p>
 					{:else}
 						<button

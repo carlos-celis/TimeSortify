@@ -1,37 +1,91 @@
 # TimeSortify
 
-TimeSortify lee las playlists propias de Spotify, reúne sus canciones sin repetir IDs y las envía a **Canciones que te gustan** según la fecha de incorporación elegida. El modo estricto envía una canción a la vez. Spotify puede decidir el orden en que esas canciones aparecen en la biblioteca.
+TimeSortify reads Spotify playlists you own, sorts their tracks by date added, and saves one copy of each track to Liked Songs. Strict mode sends tracks sequentially to better preserve the order. If a transfer is interrupted, **Retry pending tracks** sends only the tracks Spotify has yet to confirm.
 
-## Desarrollo local
+## Self-hosting with your own Spotify application
 
-Usa Node.js 22.18 o posterior. Instala las dependencias y abre [TimeSortify en loopback](http://127.0.0.1:5173/).
+Use your own Spotify application for each independent installation. Spotify's Personal tier is for personal, non-commercial use and limits who can connect. Public integrations require Spotify's approval for Business access. [Spotify access tiers](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers).
+
+### 1. Check the prerequisites and clone
+
+You need Git, Node.js 22.18 or later with npm, and a Spotify account with an active Premium subscription to own the Spotify application.
+
+```sh
+git clone https://github.com/carlos-celis/TimeSortify.git
+cd TimeSortify/TimeSortify
+```
+
+Run the remaining commands from the directory containing `package.json`.
+
+### 2. Register your Spotify application
+
+1. Sign in to the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) and choose **Create app**.
+2. Enter a name and description. Add `http://127.0.0.1:5173/callback` under **Redirect URIs**. If the form asks which API to use, select **Web API**.
+3. Accept Spotify's terms and guidelines, save the application, and copy the **Client ID** from its overview.
+4. For production, add the callback for your final HTTPS domain, such as `https://timesortify.example.com/callback`. You can register both callbacks on one Spotify application or use separate applications for development and production.
+
+The production URI must match the Dashboard entry exactly, including its scheme, host, optional port, and `/callback` path. For HTTP development, Spotify accepts an explicit loopback IP (`127.0.0.1` or `[::1]`) with a port. Spotify rejects `localhost`. Spotify allows the port to vary in PKCE requests for a registered loopback host and path. TimeSortify's configured URI must still use the port you actually open because the PKCE verifier is stored in that browser origin. [Creating a Spotify app](https://developer.spotify.com/personal/documentation/web-api/concepts/apps) · [Spotify redirect rules](https://developer.spotify.com/personal/documentation/web-api/concepts/redirect_uri).
+
+### 3. Configure your local environment
+
+```sh
+cp .env.example .env
+```
+
+In `.env`, set `SPOTIFY_CLIENT_ID` to the ID you copied. Keep `SPOTIFY_REDIRECT_URI=http://127.0.0.1:5173/callback` for the default local server.
+
+| Variable               | Purpose                                             |
+| ---------------------- | --------------------------------------------------- |
+| `SPOTIFY_CLIENT_ID`    | Public identifier of your registered Spotify app    |
+| `SPOTIFY_REDIRECT_URI` | Full callback URL for this TimeSortify installation |
+
+Keep `.env` and deployment-specific environment files out of version control. The server passes only these two public OAuth settings to the browser. TimeSortify uses Authorization Code with PKCE and requires no Client Secret. [Spotify's PKCE flow](https://developer.spotify.com/personal/documentation/web-api/concepts/authorization-code-pkce-flow).
+
+### 4. Install and run locally
 
 ```sh
 npm ci
 npm run dev
 ```
 
-El Client ID de Spotify que usa la aplicación es público. La aplicación registrada en Spotify debe permitir `http://127.0.0.1:5173/callback` para la URL local. Spotify permite variar el puerto de las URI de loopback con PKCE. Para un despliegue HTTPS, registra el origen exacto con el sufijo `/callback`. Usa `127.0.0.1` para desarrollo local, ya que Spotify exige la dirección IP de loopback. Los permisos y requisitos de cuenta dependen del modo de acceso de la aplicación registrada. [Reglas de redirección y acceso de Spotify](https://developer.spotify.com/personal/documentation/web-api/concepts/redirect_uri).
+Open [http://127.0.0.1:5173](http://127.0.0.1:5173) and choose **Connect to Spotify**. If the port is busy, choose another one with `npm run dev -- --port 5174` and update `SPOTIFY_REDIRECT_URI` to use that port before starting the server.
 
-La sesión se conserva en la pestaña actual y se renueva mientras el permiso sigue vigente. Es necesario volver a conectar tras cerrar la pestaña o después de que Spotify revoque la sesión. Si un envío queda incompleto, **Reintentar pendientes** envía solo las canciones que Spotify todavía no confirmó en ese intento.
+### 5. Deploy your own instance
 
-## Validación
+1. Connect your fork to a host that supports SvelteKit server-side rendering, such as Vercel or Netlify. Set the project or base directory to `TimeSortify/`, select the SvelteKit framework preset, and use `npm ci` to install and `npm run build` to build. The included adapter automatically selects a supported platform. [SvelteKit zero-config deployments](https://svelte.dev/docs/kit/adapter-auto).
+2. Register the final public HTTPS callback in the Spotify Developer Dashboard. Open the app on that same origin to connect.
+3. In your host's production environment settings, set `SPOTIFY_CLIENT_ID` to your chosen app's Client ID and `SPOTIFY_REDIRECT_URI` to the exact HTTPS callback. Deploy and visit your public URL. Use a stable callback origin if you also configure preview deployments.
+
+For a standalone Node deployment, run `npm install -D @sveltejs/adapter-node@5` in your fork to use the adapter compatible with SvelteKit 2. Replace the `@sveltejs/adapter-auto` import in `svelte.config.js` with `@sveltejs/adapter-node`. Run `npm run build`, then start the server with `node build` and both Spotify variables set in the server process. Terminate TLS at a reverse proxy and set `ORIGIN` to the same public HTTPS origin. [SvelteKit Node adapter](https://svelte.dev/docs/kit/adapter-node).
+
+### Spotify Personal tier limits
+
+- New applications start on the Personal tier. The app owner needs Spotify Premium and can add up to five other Spotify users in **User Management**. Only the owner and users on that list can use the app. [Spotify access tiers](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers) · [User Management](https://developer.spotify.com/personal/documentation/web-api/concepts/user-management).
+- Spotify documents a limit of 25 applications per developer account. Personal apps share API quotas at the developer-account level and are also subject to rate limits. Additional apps under that account share the same quota. [Spotify app registration](https://developer.spotify.com/personal/documentation/web-api/concepts/apps) · [Personal quotas and rate limits](https://developer.spotify.com/personal/documentation/web-api/concepts/rate-limits-personal).
+- Personal tier has its own API catalog. TimeSortify lists playlists that you own and writes to your Liked Songs. [Personal Web API reference](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers).
+
+### Authentication troubleshooting
+
+| Symptom                                                                                 | What to check                                                                                                                                                                          |
+| --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Connect is disabled or TimeSortify reports a configuration error                        | Set the named variable in the package directory's `.env` or in your host's runtime environment, then restart or redeploy.                                                              |
+| Spotify reports `invalid_client`                                                        | Copy the Client ID from the Spotify app whose Dashboard entry contains your callback.                                                                                                  |
+| Spotify reports an invalid redirect URI                                                 | Compare the configured callback with the Dashboard entry. Check the scheme, host, port, `/callback` path, and trailing slash. Open TimeSortify on that callback's origin.              |
+| Spotify returns `403`                                                                   | Check the app owner's Premium subscription and confirm the signed-in Spotify account is the owner or is listed in **User Management**. Reconnect if you previously denied permissions. |
+| Callback validation fails, an exchange returns `invalid_grant`, or your session expires | Start again with **Connect to Spotify** in the same tab. Clearing tab storage, closing the tab or changing the Client ID requires a new connection.                                    |
+| Spotify returns `429`                                                                   | Wait as instructed before retrying. Personal account quotas can also return `429`. Inspect `Retry-After` and, when present, the response's `reason`.                                   |
+
+[Spotify authorization](https://developer.spotify.com/personal/documentation/web-api/concepts/authorization) · [Redirect troubleshooting](https://developer.spotify.com/personal/documentation/web-api/concepts/redirect_uri) · [Personal quotas and rate limits](https://developer.spotify.com/personal/documentation/web-api/concepts/rate-limits-personal).
+
+## Development checks
 
 ```sh
 npm test
 npm run lint
 npm run check
 npm run build
-npm audit
-```
-
-Las pruebas automatizadas usan el ejecutor de Node.js y respuestas simuladas de Spotify. El informe técnico está en [docs/AUDIT_REPORT.md](../docs/AUDIT_REPORT.md).
-
-Para ejecutar las pruebas de navegador, instala Chromium de Playwright y ejecuta la suite E2E.
-
-```sh
 npx playwright install chromium
 npm run test:e2e
 ```
 
-La suite compila la aplicación, inicia una vista previa en loopback y simula todas las solicitudes a Spotify. Puedes usar un navegador Chromium ya instalado indicando su ejecutable en `QA_CHROMIUM_PATH`.
+The browser suite builds the app, starts a loopback preview, and uses a synthetic Spotify configuration and mocked requests. To use an existing Chromium installation, set `QA_CHROMIUM_PATH` to its executable.

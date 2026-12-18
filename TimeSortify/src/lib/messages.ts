@@ -71,6 +71,14 @@ const es = {
 	playlistError: 'No se pudieron cargar tus playlists.',
 	sessionError: 'No se pudo comprobar tu sesión de Spotify.',
 	loginError: 'No se pudo iniciar la conexión con Spotify.',
+	spotifyClientIdRequired:
+		'Falta SPOTIFY_CLIENT_ID. Configura el Client ID de tu aplicación de Spotify.',
+	spotifyClientIdInvalid:
+		'SPOTIFY_CLIENT_ID no es válido. Copia el Client ID del Spotify Developer Dashboard.',
+	spotifyRedirectUriRequired:
+		'Falta SPOTIFY_REDIRECT_URI. Configura la URI de redirección completa.',
+	spotifyRedirectUriInvalid:
+		'SPOTIFY_REDIRECT_URI debe terminar en /callback y usar HTTPS o una IP de loopback con puerto. Spotify no admite localhost.',
 	interruption: 'El envío se interrumpió. Reintenta las canciones pendientes.',
 	transferError: 'No se pudo completar el envío. Inténtalo de nuevo.',
 	callbackTitle: 'Conectando con Spotify | TimeSortify',
@@ -147,6 +155,13 @@ const en: typeof es = {
 	playlistError: 'Could not load your playlists.',
 	sessionError: 'Could not check your Spotify session.',
 	loginError: 'Could not start the Spotify connection.',
+	spotifyClientIdRequired:
+		'SPOTIFY_CLIENT_ID is missing. Set it to your Spotify application’s Client ID.',
+	spotifyClientIdInvalid:
+		'SPOTIFY_CLIENT_ID is invalid. Copy your Client ID from the Spotify Developer Dashboard.',
+	spotifyRedirectUriRequired: 'SPOTIFY_REDIRECT_URI is missing. Set it to the full redirect URI.',
+	spotifyRedirectUriInvalid:
+		'SPOTIFY_REDIRECT_URI must end in /callback and use HTTPS or a loopback IP with a port. Spotify does not accept localhost.',
 	interruption: 'The transfer was interrupted. Retry the pending tracks.',
 	transferError: 'Could not complete the transfer. Try again.',
 	callbackTitle: 'Connecting to Spotify | TimeSortify',

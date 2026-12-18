@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test, beforeEach, afterEach, mock } from 'node:test';
+import { readSpotifyConfig, type SpotifyConfig } from '../src/lib/auth/spotify-config.ts';
 import {
 	SPOTIFY_API,
 	SpotifyError,
@@ -32,9 +33,14 @@ beforeEach(() => {
 afterEach(() => mock.restoreAll());
 
 const origin = 'http://127.0.0.1:5173';
+const localConfig = { clientId: 'testLocalClient', redirectUri: origin + '/callback' };
+const productionConfig = {
+	clientId: 'testProductionClient',
+	redirectUri: 'https://timesortify.example.com/callback'
+};
 
-async function start() {
-	const url = await createSpotifyAuthorizationUrl(origin);
+async function start(config: SpotifyConfig = localConfig) {
+	const url = await createSpotifyAuthorizationUrl(config, new URL(config.redirectUri).origin);
 	const state = url.searchParams.get('state')!;
 	const params = new URLSearchParams({ code: 'simulated-authorization', state });
 	return { url, params };
@@ -59,14 +65,79 @@ async function connected(
 			: fetchApi(url, init)
 	);
 	const { params } = await start();
-	await completeSpotifyAuthorization(params);
+	await completeSpotifyAuthorization(params, localConfig);
 }
+
+test('deployment configuration reports missing or invalid variables and accepts Spotify redirects', () => {
+	assert.deepEqual(readSpotifyConfig({}), { config: null, error: 'spotifyClientIdRequired' });
+	assert.equal(
+		readSpotifyConfig({ SPOTIFY_CLIENT_ID: 'not an ID' }).error,
+		'spotifyClientIdInvalid'
+	);
+	const env = { SPOTIFY_CLIENT_ID: localConfig.clientId };
+	assert.equal(readSpotifyConfig(env).error, 'spotifyRedirectUriRequired');
+
+	for (const redirectUri of [
+		'http://localhost:5173/callback',
+		'https://localhost/callback',
+		'http://127.0.0.1/callback',
+		'http://2130706433:5173/callback',
+		'http://[::1]/callback',
+		'https://[::1]/callback',
+		'http://timesortify.example.com/callback',
+		'https://timesortify.example.com/',
+		'https://timesortify.example.com/callback?unexpected=1',
+		'https://timesortify.example.com/callback#fragment',
+		'https://user@timesortify.example.com/callback'
+	]) {
+		assert.equal(
+			readSpotifyConfig({ ...env, SPOTIFY_REDIRECT_URI: redirectUri }).error,
+			'spotifyRedirectUriInvalid',
+			redirectUri
+		);
+	}
+
+	for (const config of [
+		localConfig,
+		productionConfig,
+		{ ...localConfig, redirectUri: 'http://[::1]:8000/callback' }
+	]) {
+		assert.deepEqual(
+			readSpotifyConfig({
+				SPOTIFY_CLIENT_ID: config.clientId,
+				SPOTIFY_REDIRECT_URI: config.redirectUri,
+				SPOTIFY_CLIENT_SECRET: 'unused-test-secret'
+			}),
+			{ config, error: null }
+		);
+	}
+});
+
+test('a second deployment uses its own Client ID and redirect and rejects another origin', async () => {
+	await assert.rejects(createSpotifyAuthorizationUrl(productionConfig, origin), /origen/);
+	const { url, params } = await start(productionConfig);
+	assert.equal(url.searchParams.get('client_id'), productionConfig.clientId);
+	assert.equal(url.searchParams.get('redirect_uri'), productionConfig.redirectUri);
+	const exchange = mock.method(globalThis, 'fetch', (_url: URL, init?: RequestInit) => {
+		const form = init?.body as URLSearchParams;
+		assert.equal(form.get('client_id'), productionConfig.clientId);
+		assert.equal(form.get('redirect_uri'), productionConfig.redirectUri);
+		assert.equal(form.has('client_secret'), false);
+		return token();
+	});
+	await assert.rejects(completeSpotifyAuthorization(params, localConfig), /validar/);
+	assert.equal(exchange.mock.callCount(), 0);
+	await completeSpotifyAuthorization(params, productionConfig);
+	assert.equal(hasSpotifySession(productionConfig.clientId), true);
+	assert.equal(hasSpotifySession(localConfig.clientId), false);
+});
 
 test('PKCE uses a fresh state, a matched S256 verifier and a one-time exchange', async () => {
 	const { url, params } = await start();
 	const another = await start();
 	assert.notEqual(url.searchParams.get('state'), another.url.searchParams.get('state'));
 	assert.equal(another.url.searchParams.get('redirect_uri'), origin + '/callback');
+	assert.equal(another.url.searchParams.get('client_id'), localConfig.clientId);
 
 	const exchange = mock.method(globalThis, 'fetch', (_url: URL, init?: RequestInit) => {
 		const body = init?.body as URLSearchParams;
@@ -78,13 +149,15 @@ test('PKCE uses a fresh state, a matched S256 verifier and a one-time exchange',
 		);
 		assert.equal(another.url.searchParams.get('code_challenge_method'), 'S256');
 		assert.equal(body.get('redirect_uri'), origin + '/callback');
+		assert.equal(body.get('client_id'), localConfig.clientId);
+		assert.equal(body.has('client_secret'), false);
 		return token();
 	});
-	await assert.rejects(completeSpotifyAuthorization(params), /validar/);
+	await assert.rejects(completeSpotifyAuthorization(params, localConfig), /validar/);
 	assert.equal(exchange.mock.callCount(), 0);
-	await completeSpotifyAuthorization(another.params);
-	assert.equal(hasSpotifySession(), true);
-	await assert.rejects(completeSpotifyAuthorization(another.params), /venció/);
+	await completeSpotifyAuthorization(another.params, localConfig);
+	assert.equal(hasSpotifySession(localConfig.clientId), true);
+	await assert.rejects(completeSpotifyAuthorization(another.params, localConfig), /venció/);
 	assert.equal(exchange.mock.callCount(), 1);
 });
 
@@ -98,11 +171,12 @@ test('cancelled OAuth and legacy storage leave no usable transaction or persiste
 	const calls = mock.method(globalThis, 'fetch');
 	await assert.rejects(
 		completeSpotifyAuthorization(
-			new URLSearchParams({ state: params.get('state')!, error: 'access_denied' })
+			new URLSearchParams({ state: params.get('state')!, error: 'access_denied' }),
+			localConfig
 		),
 		/autorización/
 	);
-	await assert.rejects(completeSpotifyAuthorization(params), /venció/);
+	await assert.rejects(completeSpotifyAuthorization(params, localConfig), /venció/);
 	assert.equal(calls.mock.callCount(), 0);
 });
 
@@ -111,7 +185,10 @@ test('concurrent requests share refresh and accept an omitted replacement refres
 	await connected(async (url, init) => {
 		if (url.origin === 'https://accounts.spotify.com') {
 			renewals++;
-			assert.equal((init?.body as URLSearchParams).get('refresh_token'), 'initial-test-refresh');
+			const form = init?.body as URLSearchParams;
+			assert.equal(form.get('refresh_token'), 'initial-test-refresh');
+			assert.equal(form.get('client_id'), localConfig.clientId);
+			assert.equal(form.has('client_secret'), false);
 			return Response.json({ access_token: 'renewed-test-token', expires_in: 3600 });
 		}
 		assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer renewed-test-token');
@@ -122,7 +199,7 @@ test('concurrent requests share refresh and accept an omitted replacement refres
 	await Promise.all([spotifyRequest(route), spotifyRequest(route)]);
 	await spotifyRequest(route);
 	assert.equal(renewals, 1);
-	assert.equal(hasSpotifySession(), true);
+	assert.equal(hasSpotifySession(localConfig.clientId), true);
 });
 
 test('a rejected session refreshes once and clears invalid credentials', async () => {
@@ -139,13 +216,13 @@ test('a rejected session refreshes once and clears invalid credentials', async (
 	await assert.rejects(spotifyRequest(new URL('/v1/me', SPOTIFY_API)), { status: 401 });
 	assert.equal(requests, 2);
 	assert.equal(renewals, 1);
-	assert.equal(hasSpotifySession(), false);
+	assert.equal(hasSpotifySession(localConfig.clientId), false);
 });
 
 test('temporary refresh errors preserve the session for recovery', async () => {
 	await connected(() => new Response(null, { status: 503 }), 1);
 	await assert.rejects(spotifyRequest(new URL('/v1/me', SPOTIFY_API)), { status: 503 });
-	assert.equal(hasSpotifySession(), true);
+	assert.equal(hasSpotifySession(localConfig.clientId), true);
 });
 
 test('playlist responses handle current and legacy shapes and final pagination', async () => {

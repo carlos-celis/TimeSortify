@@ -1,7 +1,6 @@
 import type { LocalizedText } from '../locale.ts';
+import type { SpotifyConfig } from './spotify-config.ts';
 
-// The OAuth client ID identifies this public client. It is not a client secret.
-const CLIENT_ID = '2aa184d4fa11439eaad5294d88f2ed15';
 const ACCOUNTS = 'https://accounts.spotify.com';
 export const SPOTIFY_API = 'https://api.spotify.com';
 const SCOPES = 'playlist-read-private playlist-read-collaborative user-library-modify';
@@ -9,8 +8,8 @@ const TRANSACTION_KEY = 'timesortify.spotify.transaction';
 const SESSION_KEY = 'timesortify.spotify.session';
 const REQUEST_TIMEOUT = 15_000;
 
-type Session = { accessToken: string; refreshToken: string; expiresAt: number };
-type Transaction = { verifier: string; state: string; redirectUri: string; expiresAt: number };
+type Session = { clientId: string; accessToken: string; refreshToken: string; expiresAt: number };
+type Transaction = SpotifyConfig & { verifier: string; state: string; expiresAt: number };
 
 let renewal: Promise<Session> | undefined;
 let rateLimitedUntil = 0;
@@ -55,7 +54,9 @@ export function clearLegacySpotifyStorage(): void {
 function readSession(): Session | null {
 	const value = readStored<Session>(SESSION_KEY);
 	if (
-		typeof value?.accessToken !== 'string' ||
+		typeof value?.clientId !== 'string' ||
+		!value.clientId ||
+		typeof value.accessToken !== 'string' ||
 		!value.accessToken ||
 		typeof value.refreshToken !== 'string' ||
 		!value.refreshToken ||
@@ -64,14 +65,15 @@ function readSession(): Session | null {
 	)
 		return null;
 	return {
+		clientId: value.clientId,
 		accessToken: value.accessToken,
 		refreshToken: value.refreshToken,
 		expiresAt: value.expiresAt
 	};
 }
 
-export function hasSpotifySession(): boolean {
-	return readSession() !== null;
+export function hasSpotifySession(clientId: string): boolean {
+	return readSession()?.clientId === clientId;
 }
 
 function randomHex(bytes: number): string {
@@ -80,10 +82,18 @@ function randomHex(bytes: number): string {
 	).join('');
 }
 
-export async function createSpotifyAuthorizationUrl(origin: string): Promise<URL> {
+export async function createSpotifyAuthorizationUrl(
+	config: SpotifyConfig,
+	origin: string
+): Promise<URL> {
+	if (new URL(config.redirectUri).origin !== origin) {
+		throw new SpotifyError({
+			es: 'Abre TimeSortify en el origen de SPOTIFY_REDIRECT_URI. Deben coincidir el protocolo, el dominio y el puerto.',
+			en: 'Open TimeSortify at the origin set in SPOTIFY_REDIRECT_URI. The scheme, host, and port must match.'
+		});
+	}
 	const verifier = randomHex(32);
 	const state = randomHex(32);
-	const redirectUri = new URL('/callback', origin).href;
 	const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
 	const challenge = btoa(String.fromCharCode(...new Uint8Array(digest)))
 		.replace(/\+/g, '-')
@@ -91,18 +101,18 @@ export async function createSpotifyAuthorizationUrl(origin: string): Promise<URL
 		.replace(/=+$/, '');
 
 	const transaction: Transaction = {
+		...config,
 		verifier,
 		state,
-		redirectUri,
 		expiresAt: Date.now() + 15 * 60_000
 	};
 	sessionStorage.setItem(TRANSACTION_KEY, JSON.stringify(transaction));
 
 	const url = new URL('/authorize', ACCOUNTS);
 	url.search = new URLSearchParams({
-		client_id: CLIENT_ID,
+		client_id: config.clientId,
 		response_type: 'code',
-		redirect_uri: redirectUri,
+		redirect_uri: config.redirectUri,
 		scope: SCOPES,
 		state,
 		code_challenge_method: 'S256',
@@ -111,7 +121,10 @@ export async function createSpotifyAuthorizationUrl(origin: string): Promise<URL
 	return url;
 }
 
-export async function completeSpotifyAuthorization(params: URLSearchParams): Promise<void> {
+export async function completeSpotifyAuthorization(
+	params: URLSearchParams,
+	config: SpotifyConfig
+): Promise<void> {
 	const transaction = readStored<Transaction>(TRANSACTION_KEY);
 	if (
 		typeof transaction?.expiresAt !== 'number' ||
@@ -130,8 +143,8 @@ export async function completeSpotifyAuthorization(params: URLSearchParams): Pro
 		params.get('state') !== transaction.state ||
 		typeof transaction.verifier !== 'string' ||
 		!transaction.verifier ||
-		typeof transaction.redirectUri !== 'string' ||
-		!transaction.redirectUri
+		transaction.clientId !== config.clientId ||
+		transaction.redirectUri !== config.redirectUri
 	) {
 		throw new SpotifyError({
 			es: 'No se pudo validar la conexión. Vuelve a conectar con Spotify.',
@@ -148,18 +161,22 @@ export async function completeSpotifyAuthorization(params: URLSearchParams): Pro
 		});
 	}
 
-	await requestTokens({
+	await requestTokens(config.clientId, {
 		grant_type: 'authorization_code',
 		code,
-		redirect_uri: transaction.redirectUri,
+		redirect_uri: config.redirectUri,
 		code_verifier: transaction.verifier
 	});
 }
 
-async function requestTokens(fields: Record<string, string>, existing?: Session): Promise<Session> {
+async function requestTokens(
+	clientId: string,
+	fields: Record<string, string>,
+	existing?: Session
+): Promise<Session> {
 	const response = await fetch(new URL('/api/token', ACCOUNTS), {
 		method: 'POST',
-		body: new URLSearchParams({ ...fields, client_id: CLIENT_ID }),
+		body: new URLSearchParams({ ...fields, client_id: clientId }),
 		signal: AbortSignal.timeout(REQUEST_TIMEOUT),
 		redirect: 'error'
 	});
@@ -189,6 +206,7 @@ async function requestTokens(fields: Record<string, string>, existing?: Session)
 		throw invalidTokenResponse();
 
 	const session = {
+		clientId,
 		accessToken: access_token,
 		refreshToken,
 		expiresAt: Date.now() + expires_in * 1000
@@ -216,6 +234,7 @@ function expiredSession(): SpotifyError {
 
 function renewSession(session: Session): Promise<Session> {
 	renewal ??= requestTokens(
+		session.clientId,
 		{ grant_type: 'refresh_token', refresh_token: session.refreshToken },
 		session
 	).finally(() => {

@@ -5,6 +5,9 @@
 	import { useLocale } from '$lib/locale-context';
 	import { localized, messages } from '$lib/messages';
 	import LanguageSelect from '$lib/components/LanguageSelect.svelte';
+	import type { PageData } from './$types';
+
+	let { data }: { data: PageData } = $props();
 
 	const locale = useLocale();
 	const t = $derived(messages[$locale]);
@@ -15,7 +18,8 @@
 		const params = new URLSearchParams(window.location.search);
 		try {
 			window.history.replaceState(window.history.state, '', window.location.pathname);
-			await completeSpotifyAuthorization(params);
+			if (!data.spotify.config) return;
+			await completeSpotifyAuthorization(params, data.spotify.config);
 			window.location.replace('/');
 		} catch (cause) {
 			error = spotifyErrorMessage(cause, localized('callbackError'));
@@ -29,9 +33,9 @@
 
 <main class="callback">
 	<header><span class="discoteca-brand">TimeSortify</span><LanguageSelect /></header>
-	{#if error}
+	{#if data.spotify.error || error}
 		<h1>{t.callbackFailed}</h1>
-		<p role="alert">{error[$locale]}</p>
+		<p role="alert">{data.spotify.error ? t[data.spotify.error] : error?.[$locale]}</p>
 		<a class="discoteca-action" href="/">{t.backHome}</a>
 	{:else}
 		<h1>{t.callbackConnection}</h1>
