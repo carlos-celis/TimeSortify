@@ -95,15 +95,24 @@ For a standalone Node deployment, run `npm install -D @sveltejs/adapter-node@5` 
 
 [Spotify authorization](https://developer.spotify.com/personal/documentation/web-api/concepts/authorization) · [Redirect troubleshooting](https://developer.spotify.com/personal/documentation/web-api/concepts/redirect_uri) · [Personal quotas and rate limits](https://developer.spotify.com/personal/documentation/web-api/concepts/rate-limits-personal).
 
-## Development checks
+## Continuous integration
+
+The [CI workflow](../.github/workflows/ci.yml) runs on pushes to `main`, pull requests targeting `main`, and manual runs. It uses Node.js 24 on Ubuntu 24.04, installs dependencies from `package-lock.json`, and runs the Prettier formatting check, Svelte and TypeScript checks, unit and integration tests, the production build, and Chromium end-to-end tests.
+
+From the repository root, use Node.js 24 and run the same checks locally.
 
 ```sh
-npm test
+cd TimeSortify
+npm ci
 npm run lint
 npm run check
-npm run build
-npx playwright install chromium
+npm test
+npx --no-install playwright install --with-deps chromium
 npm run test:e2e
 ```
 
-The browser suite builds the app, starts a loopback preview, and uses a synthetic Spotify configuration and mocked requests. To use an existing Chromium installation, set `QA_CHROMIUM_PATH` to its executable.
+On macOS, use `npx --no-install playwright install chromium` to install the browser. `npm run test:e2e` builds the app before starting a loopback preview. The suites use mock Spotify responses and run without Spotify credentials or a local `.env` file. To use an existing Chromium installation, set `QA_CHROMIUM_PATH` to its executable.
+
+In GitHub, open **Actions → CI**, select a run, and expand the failed step. Download **timesortify-test-results** from the run summary for the test logs and any browser failure screenshots and traces. Artifacts are retained for seven days. After extracting the artifact, run `npx --no-install playwright show-trace /path/to/trace.zip` from the package directory to inspect a trace. Set `CI_ARTIFACT_DIR` to an output directory before running the browser suite to capture the same failure diagnostics locally.
+
+Once the workflow is on the default branch, users with write access can open **Actions → CI → Run workflow** and select `main`. [Running a workflow manually](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).

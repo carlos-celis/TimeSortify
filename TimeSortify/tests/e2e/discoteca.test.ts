@@ -5,6 +5,7 @@ import { createServer } from 'node:net';
 import { after, before, test } from 'node:test';
 import { chromium, type Browser, type Page } from 'playwright';
 import { preview, type PreviewServer } from 'vite';
+import { withFailureArtifacts } from './failure-artifacts.ts';
 
 let server: PreviewServer;
 let browser: Browser;
@@ -188,17 +189,20 @@ async function exercise(
 	const page = await browser.newPage({
 		locale: options?.locale ?? 'es-MX',
 		viewport: { width: 390, height: 844 },
-		reducedMotion: 'reduce'
+		reducedMotion: 'reduce',
+		serviceWorkers: 'block'
 	});
 	page.setDefaultTimeout(6000);
 	const errors: Error[] = [];
 	page.on('pageerror', (error) => errors.push(error));
 	try {
-		const fake = await mockSpotify(page, options);
-		await page.goto(origin + path);
-		await run(page, fake);
-		assert.deepEqual(fake.forbidden, []);
-		assert.deepEqual(errors, []);
+		await withFailureArtifacts(page, 'discoteca', async () => {
+			const fake = await mockSpotify(page, options);
+			await page.goto(origin + path);
+			await run(page, fake);
+			assert.deepEqual(fake.forbidden, []);
+			assert.deepEqual(errors, []);
+		});
 	} finally {
 		await page.close();
 	}

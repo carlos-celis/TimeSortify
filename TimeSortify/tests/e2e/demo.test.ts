@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium, type Browser, type Page } from 'playwright';
 import { preview, type PreviewServer } from 'vite';
+import { withFailureArtifacts } from './failure-artifacts.ts';
 
 let server: PreviewServer;
 let browser: Browser;
@@ -26,6 +27,7 @@ async function exercise(run: (page: Page) => Promise<void>, width = 390) {
 	const page = await browser.newPage({
 		locale: 'en-US',
 		reducedMotion: 'reduce',
+		serviceWorkers: 'block',
 		viewport: { width, height: 900 }
 	});
 	page.setDefaultTimeout(6000);
@@ -39,9 +41,11 @@ async function exercise(run: (page: Page) => Promise<void>, width = 390) {
 		return route.abort();
 	});
 	try {
-		await run(page);
-		assert.deepEqual(externalRequests, []);
-		assert.deepEqual(errors, []);
+		await withFailureArtifacts(page, 'demo', async () => {
+			await run(page);
+			assert.deepEqual(externalRequests, []);
+			assert.deepEqual(errors, []);
+		});
 	} finally {
 		await page.close();
 	}
