@@ -1,5 +1,6 @@
 import { SpotifyError } from './auth/spotify.ts';
-import { LIBRARY_BATCH_SIZE, type PlaylistEntry } from './spotify-api.ts';
+import type { PlaylistEntry } from './music-library.ts';
+import { LIBRARY_BATCH_SIZE } from './spotify-api.ts';
 
 export type Order = 'asc' | 'desc';
 export type DuplicateStrategy = 'recent' | 'oldest';

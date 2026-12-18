@@ -1,11 +1,11 @@
 <script lang="ts">
-	import type { SpotifyPlaylist } from '$lib/spotify-api';
+	import type { LibraryPlaylist } from '$lib/music-library';
 	import { useLocale } from '$lib/locale-context';
 	import { messages } from '$lib/messages';
 
 	const locale = useLocale();
 
-	export let playlist: SpotifyPlaylist;
+	export let playlist: LibraryPlaylist;
 	export let selected = false;
 	export let disabled = false;
 

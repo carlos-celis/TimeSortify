@@ -2,6 +2,24 @@
 
 TimeSortify reads Spotify playlists you own, sorts their tracks by date added, and saves one copy of each track to Liked Songs. Strict mode sends tracks sequentially to better preserve the order. If a transfer is interrupted, **Retry pending tracks** sends only the tracks Spotify has yet to confirm.
 
+## Try the interactive demo
+
+Choose **Try Demo** on the home page or open `/demo` on a running TimeSortify instance. To run just the demo locally, install and start the app from the directory containing `package.json`, then open [http://127.0.0.1:5173/demo](http://127.0.0.1:5173/demo).
+
+```sh
+npm ci
+npm run dev
+```
+
+1. Select one or more of Alex Vega's fictional playlists, then choose **Prepare transfer** and expand **View selected tracks** to see their contents.
+2. Choose the date order, which addition to keep for repeated recordings, and whether to send tracks one at a time. **Save to Demo Liked Songs** saves the result in a local collection. Tracks with similar names stay separate when their recording IDs differ.
+3. Review the transfer order and duplicate count in the result. Close the transfer panel to see the updated **Demo Liked Songs** collection in the catalog.
+4. **Reset Demo** clears demo saves and restores the initial selection and options. **Exit Demo** returns to TimeSortify, where you can connect to Spotify if the instance is configured.
+
+Both modes use the same Svelte collection and transfer interface and the same sorting, duplicate detection, batching, and progress logic. The shared `MusicLibrary` interface defines profile, playlist, track, and save operations. The Spotify implementation uses Web API requests with an OAuth session. The demo implementation reads bundled fictitious data and writes to an in-memory collection owned by the current visit to `/demo`. It needs no Spotify account, environment variables, or external network requests. Reloading or leaving the demo discards its saves. The demo preserves the order of the simulated writes. Spotify can display real saves in a different order.
+
+Deduplication applies to the transfer output in both modes. Source playlists stay intact. The demo uses original local cover art and runs independently of the Spotify Personal tier's account allowlist, endpoint availability, and request limits. For real Spotify access, see the setup and limits below. [Spotify access tiers](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers).
+
 ## Self-hosting with your own Spotify application
 
 Use your own Spotify application for each independent installation. Spotify's Personal tier is for personal, non-commercial use and limits who can connect. Public integrations require Spotify's approval for Business access. [Spotify access tiers](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers).

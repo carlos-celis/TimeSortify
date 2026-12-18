@@ -1,20 +1,10 @@
 import { SPOTIFY_API, SpotifyError, spotifyRequest } from './auth/spotify.ts';
-
-export type SpotifyProfile = { id: string; display_name: string | null };
-export type SpotifyPlaylist = {
-	id: string;
-	name: string;
-	ownerId: string;
-	coverUrl?: string;
-	trackCount?: number;
-};
-export type PlaylistEntry = {
-	id?: string;
-	name: string;
-	artists: string[];
-	addedAt: string | null;
-	kind: 'track' | 'local' | 'unavailable';
-};
+import type {
+	LibraryPlaylist,
+	LibraryProfile,
+	MusicLibrary,
+	PlaylistEntry
+} from './music-library.ts';
 
 export const LIBRARY_BATCH_SIZE = 40;
 
@@ -96,7 +86,7 @@ async function getPages<T>(
 	}
 }
 
-export async function getUserProfile(): Promise<SpotifyProfile> {
+export async function getUserProfile(): Promise<LibraryProfile> {
 	const profile = record(await (await spotifyRequest(route('/v1/me'))).json());
 	if (!text(profile.id))
 		throw new SpotifyError({
@@ -106,7 +96,7 @@ export async function getUserProfile(): Promise<SpotifyProfile> {
 	return { id: String(profile.id), display_name: text(profile.display_name) ?? null };
 }
 
-export function getAllUserPlaylists(): Promise<SpotifyPlaylist[]> {
+export function getAllUserPlaylists(): Promise<LibraryPlaylist[]> {
 	return getPages(route('/v1/me/playlists?limit=50'), (value) => {
 		const item = record(value);
 		const ownerId = text(record(item.owner).id);
@@ -178,3 +168,10 @@ export async function addTracksToLiked(trackIds: string[]): Promise<void> {
 	}
 	await spotifyRequest(route('/v1/me/tracks'), 'PUT', JSON.stringify({ ids: trackIds }));
 }
+
+export const spotifyLibrary: MusicLibrary = {
+	getUserProfile,
+	getAllUserPlaylists,
+	getAllPlaylistTracks,
+	addTracksToLiked
+};

@@ -56,6 +56,7 @@ async function mockSpotify(
 	} = {}
 ) {
 	const exchanges = { login: 0, refresh: 0 };
+	const spotifyRequests: string[] = [];
 	const writes: string[][] = [];
 	const offsets: number[] = [];
 	const forbidden: string[] = [];
@@ -82,6 +83,7 @@ async function mockSpotify(
 		const request = route.request();
 		const url = new URL(request.url());
 		if (url.origin === origin) return route.continue();
+		if (/^(api|accounts)\.spotify\.com$/.test(url.hostname)) spotifyRequests.push(url.pathname);
 		if (options.portrait && url.href === portraitCover) {
 			return route.fulfill({
 				contentType: 'image/svg+xml',
@@ -175,12 +177,13 @@ async function mockSpotify(
 		forbidden.push(url.pathname);
 		return route.abort();
 	});
-	return { exchanges, writes, offsets, forbidden };
+	return { exchanges, writes, offsets, forbidden, spotifyRequests };
 }
 
 async function exercise(
 	options: Parameters<typeof mockSpotify>[1],
-	run: (page: Page, mock: Awaited<ReturnType<typeof mockSpotify>>) => Promise<void>
+	run: (page: Page, mock: Awaited<ReturnType<typeof mockSpotify>>) => Promise<void>,
+	path = '/'
 ) {
 	const page = await browser.newPage({
 		locale: options?.locale ?? 'es-MX',
@@ -192,7 +195,7 @@ async function exercise(
 	page.on('pageerror', (error) => errors.push(error));
 	try {
 		const fake = await mockSpotify(page, options);
-		await page.goto(origin);
+		await page.goto(origin + path);
 		await run(page, fake);
 		assert.deepEqual(fake.forbidden, []);
 		assert.deepEqual(errors, []);
@@ -255,6 +258,50 @@ test('OAuth PKCE completes and only shows owned playlists', async () => {
 		assert.equal(fake.exchanges.login, 1);
 		assert.equal(new URL(page.url()).pathname, '/');
 	});
+});
+
+test('opening and resetting the demo preserves an existing Spotify session', async () => {
+	await exercise(
+		{ locale: 'en-US' },
+		async (page, fake) => {
+			const storedSession = () =>
+				page.evaluate(() => sessionStorage.getItem('timesortify.spotify.session'));
+			const session = await storedSession();
+			assert.ok(session);
+			await page.getByRole('button', { name: /Neon Circuit/ }).click();
+			await page.getByRole('button', { name: 'Prepare transfer' }).click();
+			await page
+				.getByRole('dialog')
+				.getByRole('button', { name: 'Save to Demo Liked Songs' })
+				.click();
+			await page.getByRole('status').filter({ hasText: '7 confirmed' }).waitFor();
+			await page.keyboard.press('Escape');
+			await page.getByRole('button', { name: 'Reset Demo' }).click();
+			await page.getByText('Demo Liked Songs (0)', { exact: true }).waitFor();
+			assert.equal(await storedSession(), session);
+			assert.deepEqual(fake.spotifyRequests, []);
+			await page.getByRole('link', { name: 'Exit Demo' }).click();
+			await page.getByRole('button', { name: /Archivo de pruebas/ }).waitFor();
+			assert.equal(await page.getByRole('button', { name: /Neon Circuit/ }).count(), 0);
+			assert.deepEqual(fake.writes, []);
+			assert.deepEqual(fake.exchanges, { login: 0, refresh: 0 });
+		},
+		'/demo'
+	);
+});
+
+test('a demo visitor can exit and connect to Spotify through the original PKCE flow', async () => {
+	await exercise(
+		{ signedIn: false, locale: 'en-US' },
+		async (page, fake) => {
+			await page.getByRole('link', { name: 'Exit Demo' }).click();
+			assert.deepEqual(fake.spotifyRequests, []);
+			await page.getByRole('button', { name: 'Connect to Spotify' }).click();
+			await page.getByRole('button', { name: /Archivo de pruebas/ }).waitFor();
+			assert.equal(fake.exchanges.login, 1);
+		},
+		'/demo'
+	);
 });
 
 test('denying OAuth gives a clean return path and makes no token exchange', async () => {

@@ -9,7 +9,7 @@ type SpotifyConfigError =
 	| 'spotifyRedirectUriRequired'
 	| 'spotifyRedirectUriInvalid';
 
-type SpotifyConfigResult =
+export type SpotifyConfigResult =
 	| { config: SpotifyConfig; error: null }
 	| { config: null; error: SpotifyConfigError };
 

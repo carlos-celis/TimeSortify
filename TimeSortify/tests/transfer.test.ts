@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { SpotifyError } from '../src/lib/auth/spotify.ts';
-import type { PlaylistEntry } from '../src/lib/spotify-api.ts';
+import type { PlaylistEntry } from '../src/lib/music-library.ts';
 import { prepareTransfer, sendPreparedTracks, type PreparedTrack } from '../src/lib/transfer.ts';
 
 function track(id: string, addedAt: string | null): PreparedTrack {
